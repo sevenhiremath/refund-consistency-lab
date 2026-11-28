@@ -1,0 +1,6 @@
+{"refunds":[
+  {"refund_id":"R1","status":"succeeded","confirmed_paise":30000},
+  {"refund_id":"R2","status":"succeeded","confirmed_paise":7500},
+  {"refund_id":"R3","status":"pending","confirmed_paise":0},
+  {"refund_id":"R5","status":"succeeded","confirmed_paise":9900}
+]}
