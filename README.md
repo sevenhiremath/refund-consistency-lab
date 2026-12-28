@@ -197,9 +197,8 @@ Classification comes from the evidence set and ignores arrival order. For one re
 for the run.
 
 Evidence for a refund that was never admitted is returned separately in
-`report.unmatched`. It changes no total and is not dropped. Deciding whether such a
-delivery is accepted or quarantined belongs to the ingest layer, which does not exist
-yet.
+`report.unmatched`. It changes no total and is not dropped. When such a delivery arrives,
+ingest records it with the outcome `unknown_refund`, adds a finding and creates no refund.
 
 Over-refunds are prevented at admission, before the provider is asked. The
 sum of all admitted intents plus the new one must not exceed the captured amount, so
@@ -606,8 +605,9 @@ handles routing and makes tests easier. If the remaining milestones stop needing
 Flask would be an equally good choice and the dependency count would not change.
 
 `app/db.py` opens SQLite with `isolation_level=None`, so a statement outside an
-explicit `BEGIN IMMEDIATE` commits on its own. The setting exists so that a future
-write path has to opt into a transaction rather than inheriting one by accident. No
-such write path exists yet. The naive baseline is a pure function that counts success
-notifications and takes the last arriving status, and it performs no database writes.
-The torn write case is planned for the ingest layer and is not implemented.
+explicit `BEGIN IMMEDIATE` commits on its own. That makes each write path open its own
+transaction on purpose. Admission and ingest both do, and a test forces a failure
+partway through ingest to check that nothing is left half written. The naive baseline
+is a pure function that counts success notifications and takes the last arriving
+status, and it performs no database writes, so the simulator has no scenario that
+shows a torn write.
