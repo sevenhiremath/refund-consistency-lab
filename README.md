@@ -2,11 +2,10 @@
 
 A small refund notification processing service. It maintains one record per refund
 from the provider notifications you deliver, so duplicate, late and conflicting events
-resolve to one answer you can explain. It does **not** move money: no refund execution,
-no outgoing notifications, no provider credentials.
+resolve to one answer you can explain. It does **not** move money. It never executes a
+refund or sends a notification, and it holds no provider credentials.
 
-The **simulator is the public demonstration** of that service, not a second product.
-It runs the same admission and processing rules over twelve fixed scenarios, plus a
+The simulator is the public demo of that service. It runs the same admission and processing rules over twelve fixed scenarios, plus a
 deliberately naive baseline that shows what a counting bug looks like.
 
 No real merchant payments are processed and no live provider is contacted.
@@ -27,20 +26,18 @@ No real merchant payments are processed and no live provider is contacted.
 ## What changed, and what it is now
 
 This started as a fault-injection lab where the naive and protected processors were
-equals. The direction changed: **the protected processor is the product**, and the
-simulator is its demonstration and test harness. The naive baseline stays because it
-shows the failure the service exists to prevent, but it is a teaching view, not the
-other half of the product.
+equals. Now the protected processor is the product, and the simulator is its demo and
+test harness. The naive baseline is still there to show the failure the service
+prevents.
 
-What that means in practice:
+In practice:
 
-- `/v1` is the product surface. A trusted backend registers a payment and refunds,
+- `/v1` is the product. A trusted backend registers a payment and refunds,
   delivers normalized notifications, and reads protected status.
-- The twelve scenarios are the demonstration. They are fixtures, not customer data.
+- The twelve scenarios are the demo. They are fixtures and hold no customer data.
 - Provider lookup is **simulated and demo only**. The integration API has no lookup
   route, because there is no real provider adapter yet. A lookup exists to supply
-  information a dropped notification never carried; it is not how duplicates are
-  handled.
+  information a dropped notification never carried. Duplicates are handled without it.
 - The two surfaces cannot reach each other's data.
 
 ## Limitations
@@ -86,13 +83,13 @@ Tests run against the ASGI app in-process; no server and no network are needed.
 uvicorn app.main:app --reload --port 8000
 ```
 
-- `GET /` — overview of the service
-- `GET /walkthrough` — the demo console: twelve scenarios plus three guided ones
-- `GET /integrate` — the integration API flow and the runnable example
-- `GET /runs/{id}` — one demo run: refund status, notification history, evidence
-- `GET /api/*` — JSON mirror of the demo, unauthenticated
-- `GET /v1/*` — integration API, requires `INTEGRATION_API_KEY`
-- `GET /health` — JSON. 200 `ok` when the database is writable and in WAL mode,
+- `GET /`: overview of the service
+- `GET /walkthrough`: the demo console, with twelve scenarios plus three guided ones
+- `GET /integrate`: the integration API flow and the runnable example
+- `GET /runs/{id}`: one demo run, with refund status, notification history and evidence
+- `GET /api/*`: JSON mirror of the demo, unauthenticated
+- `GET /v1/*`: integration API, requires `INTEGRATION_API_KEY`
+- `GET /health`: JSON. 200 `ok` when the database is writable and in WAL mode,
   200 `degraded` when it is writable but the volume refused WAL, 503 `error`
   when it cannot be written at all
 
@@ -136,8 +133,7 @@ its reported commit, the scenario listing, duplicate processing and missing-mess
 recovery.
 
 That is not a full public release audit. Evidence download, the error pages, the
-lookup-tick rule, run isolation and behaviour under load were verified locally rather
-than against the public instance.
+lookup-tick rule, run isolation and behaviour under load were only verified locally.
 
 ### What storage does and does not survive
 
@@ -151,23 +147,24 @@ depends on how the container is handled.
 - The free instance sleeps after a period of inactivity and starts again on the next
   request. Do not rely on stored runs surviving that.
 
-Every run is short lived and starts from a bundled fixture, so losing stored runs
-costs history, not the demo. A restart during a demo means the link needs one request
+Every run is short lived and starts from a bundled fixture, so the demo
+still works after stored runs are lost. A restart during a demo means the link needs one request
 to wake, and any run created before it must be started again.
 
 ### Other notes
 
-- **One instance, one SQLite file.** No queue, no worker, no external database.
-- **WAL on a mounted network volume is unverified.** SQLite needs shared memory for
+- There is one instance and one SQLite file. It has no queue, worker or external
+  database.
+- WAL on a mounted network volume is unverified. SQLite needs shared memory for
   WAL, and network-backed volumes can fall back to a rollback journal. That is why
   `/health` distinguishes `degraded` from `error` instead of failing the whole site
   when `journal_mode` is not `wal`.
-- **No browser tooling in the image.** Playwright is a dev extra and `tools/` is not
+- The image has no browser tooling. Playwright is a dev extra and `tools/` is not
   copied, so the runtime has no test dependency.
 
-The **shape** of public input is bounded: a scenario name that must exist in the
+The shape of public input is bounded: a scenario name that must exist in the
 bundled list, a run id, an integer cursor and an integer tick, with no free text and no
-upload. The **number** of runs is not bounded. Any visitor can create runs indefinitely,
+upload. The number of runs is not bounded. Any visitor can create runs indefinitely,
 at roughly 2 KB of database each, and there is no rate limit or eviction. A single
 public instance would need one before it faced real traffic; it has none today.
 
@@ -184,7 +181,7 @@ Three identities are kept apart because confusing any two produces a different b
 | Event ID | `E8` | One provider claim. Retries reuse it. |
 | Attempt ID | `a2` | One HTTP delivery of one event. |
 
-**Classification comes from the evidence set, never arrival order.** For one refund:
+Classification comes from the evidence set and ignores arrival order. For one refund:
 
 | Evidence | Result |
 |---|---|
@@ -204,22 +201,22 @@ Evidence for a refund that was never admitted is returned separately in
 delivery is accepted or quarantined belongs to the ingest layer, which does not exist
 yet.
 
-**Admission is where over-refunds are prevented**, before the provider is asked. The
+Over-refunds are prevented at admission, before the provider is asked. The
 sum of all admitted intents plus the new one must not exceed the captured amount, so
-a check at credit time — after money has already moved — can only report an
-over-refund, never prevent one. Reservations are never released during a run, so a
+a check at credit time can only report an over-refund, because the money has already
+moved. Reservations are never released during a run, so a
 failed refund keeps consuming capacity.
 
-**The naive baseline** (`app/domain/naive.py`) makes two ordinary mistakes: it adds
+The naive baseline (`app/domain/naive.py`) makes two ordinary mistakes: it adds
 the amount on every success notification, and it lets the most recent arrival decide
-the status. It is the obvious first implementation, not scenario-specific sabotage.
+the status. It is what a simple first version would do, and it isn't tuned to fail any scenario.
 
 ## Persistence
 
 `app/store.py` keeps one SQLite file. Seven tables: `runs`, `payments`,
 `refund_intents`, `deliveries`, `findings`, `refund_states` and `naive_states`.
 
-Two guarantees are carried by the database rather than by careful code.
+The database enforces two guarantees.
 
 - `PRIMARY KEY (run_id, provider, attempt_id)` makes a transport retry a no-op. The
   same attempt id returns the recorded outcome and adds no delivery, so the naive
@@ -273,8 +270,8 @@ wall-clock timestamps only.
 Every bundled fixture has exactly one payment. The rules and the store can hold more
 than one payment in a run, but a report is built per payment while evidence for the
 other payments is still passed in, so a second payment would appear partly as
-unmatched evidence. That is a known limit, not a supported feature, and the API only
-creates single-payment runs.
+unmatched evidence. That is a known limit and isn't supported. The API only creates
+single-payment runs.
 
 ```
 python -m app.sim fixtures/duplicate_success.json
@@ -394,21 +391,21 @@ fabricating a result.
 hands it to the same processing service every other delivery uses. No refund rules are
 duplicated in the adapter.
 
-- **Signature.** HMAC-SHA512 over the exact raw request body with
+- The signature is HMAC-SHA512 over the exact raw request body with
   `HYPERSWITCH_WEBHOOK_SECRET`, hex encoded in `X-Webhook-Signature-512`, compared in
   constant time before the body is parsed. A tampered body and a wrong digest are both
   401 with nothing written.
-- **Availability.** The route answers 404 unless the secret, workspace, merchant and
+- The route answers 404 unless the secret, workspace, merchant and
   payment are all configured. `/v1` bearer auth is unchanged and separate.
-- **Binding.** `HYPERSWITCH_WORKSPACE_ID`, `HYPERSWITCH_MERCHANT_ID` and
-  `HYPERSWITCH_PAYMENT_ID` are configuration, not payload. A body naming another
+- `HYPERSWITCH_WORKSPACE_ID`, `HYPERSWITCH_MERCHANT_ID` and
+  `HYPERSWITCH_PAYMENT_ID` are set in configuration. A body naming another
   merchant or payment is 403, and a `workspace_id` field in the body is ignored.
-- **Identity.** `event_id`, `refund_id`, amount and currency come from the payload
+- `event_id`, `refund_id`, amount and currency come from the payload
   unchanged. One attempt id is generated per received delivery, `hs:<event_id>:<n>`,
   so three deliveries of one event are recorded as three attempts and one event.
-- **Preconditions.** The payment and refund intent must already exist. A notification
+- The payment and refund intent must already exist. A notification
   never registers either and never rewrites an intended amount.
-- **Statuses and currency.** Only `refund_succeeded` and `refund_failed` are accepted,
+- Only `refund_succeeded` and `refund_failed` are accepted,
   and `event_type` must agree with `content.object.status`. `refund_review`, any other
   status, and any currency other than INR are refused with 422 rather than coerced.
   An INR amount that differs from the intent is passed through, so the existing
@@ -433,8 +430,8 @@ with a disposable secret. It was **not** sent by a live Hyperswitch instance.
 | Server records after six deliveries | one accepted observation, six attempts, one intent, no findings |
 | Final status | `succeeded`, confirmed 30000, review 0 |
 
-A second round of deliveries produced duplicates, not a second confirmation. That is
-the processor behaving correctly against an event that had already been applied.
+A second round of deliveries only produced duplicates, which is correct for an event
+that had already been applied.
 
 ### Running the adapter demo
 
@@ -499,8 +496,8 @@ amounts and amber for amounts under review.
 The demo console leads with one refund summary: status, confirmed amount and amount
 under review. Processing controls and the notification history follow, so both fit on
 the first screen at a normal desktop size. The naive comparison is a collapsed panel
-whose summary line already shows both totals, so the divergence is one click away
-during a demo without pushing the timeline down. Longer explanations, evidence,
+whose summary line already shows both totals, so the difference is easy to
+open during a demo and the timeline stays in view. Longer explanations, evidence,
 identifiers and the full comparison sit behind disclosures.
 
 Every figure is rendered from the same report the JSON API returns. Nothing is
@@ -598,15 +595,14 @@ tests/               health, page, database, money, admission, rule, store, sim 
 
 ## Design notes
 
-Dependencies are deliberately three: FastAPI, Uvicorn and Jinja2, with pytest and
-httpx for tests. FastAPI is kept over Flask or the stdlib server for in-process ASGI
+The app has three dependencies: FastAPI, Uvicorn and Jinja2. Tests use pytest and
+httpx. FastAPI is kept over Flask or the stdlib server for in-process ASGI
 tests and cheap routing; Jinja2 renders the comparison page so the UI cannot compute
 a business result the tests never see.
 
-One earlier justification did not survive contact with the code: payload validation
-belongs in the domain dataclasses, not in FastAPI request models, because the reducer
-must be testable without HTTP at all. FastAPI therefore carries routing and test
-ergonomics, not validation. If the remaining milestones stop needing ASGI tests,
+One earlier reason for FastAPI turned out to be wrong. Payload validation belongs in the
+domain dataclasses, because the reducer must be testable without HTTP. So FastAPI only
+handles routing and makes tests easier. If the remaining milestones stop needing ASGI tests,
 Flask would be an equally good choice and the dependency count would not change.
 
 `app/db.py` opens SQLite with `isolation_level=None`, so a statement outside an
