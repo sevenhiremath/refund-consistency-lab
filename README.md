@@ -11,6 +11,19 @@ deliberately naive baseline that shows what a counting bug looks like.
 
 No real merchant payments are processed and no live provider is contacted.
 
+**[Open the live demo](https://refund-consistency-lab.onrender.com)**. The free instance sleeps, so the first load can be slow.
+
+![One ₹300 refund notified three times. The protected processor confirms ₹300 and the naive baseline counts ₹900](docs/screenshots/duplicate-notification.png)
+
+*One success notification delivered three times: the service confirms ₹300, the naive baseline counts ₹900.*
+
+<details>
+<summary>See the overview page</summary>
+
+![Refund Consistency overview page](docs/screenshots/overview.png)
+
+</details>
+
 ## What changed, and what it is now
 
 This started as a fault-injection lab where the naive and protected processors were
