@@ -20,6 +20,10 @@ CANONICAL_SUCCEEDED = STATUS_SUCCEEDED
 CANONICAL_FAILED = STATUS_FAILED
 CANONICAL_REVIEW = "review"
 
+VERDICT_PAID = "paid"
+VERDICT_NOT_PAID = "not_paid"
+VERDICTS = (VERDICT_PAID, VERDICT_NOT_PAID)
+
 
 @dataclass(frozen=True)
 class Payment:
@@ -114,6 +118,33 @@ class RefundState:
     reasons: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class Decision:
+    """A named person's answer to "did the customer get this money?".
+
+    ``seen`` is the mark of the evidence they looked at. The decision covers that
+    evidence and nothing that arrives later.
+    """
+
+    refund_id: str
+    verdict: str
+    reviewer: str
+    reason: str
+    seen: str
+
+    def __post_init__(self) -> None:
+        if self.verdict not in VERDICTS:
+            raise ValueError("unknown verdict %r" % (self.verdict,))
+        if not self.reviewer.strip():
+            raise ValueError("a decision needs a named person")
+        if not self.reason.strip():
+            raise ValueError("a decision needs a reason")
+
+    @property
+    def status(self) -> str:
+        return CANONICAL_SUCCEEDED if self.verdict == VERDICT_PAID else CANONICAL_FAILED
+
+
 def reserved_paise(intents: Sequence[RefundIntent]) -> int:
     """Money set aside for refunds. A retry reuses what its original set aside."""
     return sum(intent.amount_paise for intent in intents if intent.retry_of is None)
@@ -141,6 +172,10 @@ class RefundResult:
     review_paise: int
     reasons: tuple[str, ...] = ()
     retry_of: str | None = None
+    # Changes when, and only when, something new is said about this refund.
+    mark: str = ""
+    # The person whose decision this result comes from, if it comes from one.
+    decided_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +189,8 @@ class PaymentResult:
     review_paise: int
     rows: tuple[RefundResult, ...]
     unmatched: tuple[Observation, ...] = ()
+    # Money the customer got twice: a refund and its retry were both paid.
+    paid_twice_paise: int = 0
 
     def row(self, refund_id: str) -> RefundResult:
         for row in self.rows:

@@ -18,7 +18,7 @@ Chosen over picking the newest message or a rank order.
 Why: arrival order is not evidence. A timestamp or sequence key becomes load bearing
 exactly when the provider metadata is least reliable.
 Cost: some refunds never resolve in a run. Confirmed totals fall. A human step is
-needed later and is not built.
+needed. It was built later: see "A decision covers what the person saw".
 
 ## Classify from the evidence set
 
@@ -442,3 +442,32 @@ Chosen over sending every registered refund.
 Why: existing callers send refunds themselves. Sending those too would pay twice. For the
 same reason, repeating an old request with `send` does not start a payment.
 Cost: a caller that forgot `send` has to send that refund itself.
+
+## A decision covers what the person saw
+
+Chosen over a permanent override.
+Why: a person can only judge the evidence in front of them. The decision stores a mark of
+that evidence. If something new is said later and disagrees, the refund goes back to review.
+A repeat of old news does not reopen it.
+Cost: a person may have to look at the same refund twice.
+
+## Decisions are added, never edited
+
+Chosen over updating one row.
+Why: money questions come back months later, and then it matters who said what and why.
+Cost: a mistake stays visible. It is corrected by a new decision, and only while the refund
+is in review.
+
+## A person's "not paid" is enough for a retry
+
+Chosen over always needing the provider to say "failed".
+Why: a stuck refund has no provider answer at all, so it could never be retried.
+Cost: a wrong decision followed by a retry pays twice. If the first refund turns out to have
+worked, both go back to review.
+
+## Reviewers sign in with the browser's own password box
+
+Chosen over building accounts.
+Why: decisions need a real name, and this gives one with no new package or login page.
+Cost: names and passwords live in an environment variable. There is no sign out button and
+no limit on guesses, so passwords must be long, and the page must only be served over HTTPS.

@@ -21,6 +21,8 @@ from app.integration_api import router as integration_router
 from app.lab_service import LabService
 from app.pages import router as pages_router
 from app.provider import HttpProvider
+from app.reviews import SignInNeeded, ask_to_sign_in
+from app.reviews import router as reviews_router
 from app.sender import Sender
 from app.sim.store import LabStore
 
@@ -28,6 +30,7 @@ TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 ERROR_TITLES = {
     400: "Bad request",
+    403: "Not allowed",
     404: "Not found",
     409: "The run moved on",
     503: "Unavailable",
@@ -136,6 +139,7 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
             headers={"Retry-After": "1"},
         )
 
+    app.add_exception_handler(SignInNeeded, ask_to_sign_in)
     for error in db.BUSY_ERRORS:
         app.add_exception_handler(error, database_busy)
 
@@ -143,6 +147,7 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
     app.include_router(api_router)
     app.include_router(integration_router)
     app.include_router(hyperswitch_router)
+    app.include_router(reviews_router)
     return app
 
 

@@ -274,7 +274,11 @@ def test_status_excludes_naive_results_and_simulator_clocks(service):
     assert "naive" not in str(payload).lower()
     assert "cursor" not in payload
     assert "tick" not in payload
-    assert payload["totals"] == {"confirmed_paise": 30_000, "review_paise": 0}
+    assert payload["totals"] == {
+        "confirmed_paise": 30_000,
+        "review_paise": 0,
+        "paid_twice_paise": 0,
+    }
     assert payload["refunds"][0]["confirmed_paise"] == 30_000
 
 

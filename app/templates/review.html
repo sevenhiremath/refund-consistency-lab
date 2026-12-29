@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Review {{ row.refund_id }}{% endblock %}
+{% block content %}
+<p class="eyebrow"><a href="/reviews">All reviews</a> &middot; Signed in as {{ reviewer }}</p>
+<h1>Refund {{ row.refund_id }}, {{ row.amount_paise | paise }}</h1>
+<p class="lede">
+  <span class="chip {{ row.status }}">{{ row.status }}</span>
+  Payment <code>{{ workspace.payment_id }}</code>, {{ workspace.captured_paise | paise }} captured, provider {{ workspace.provider }}.
+</p>
+{% if problem %}<p class="note" role="alert"><strong>{{ problem }}</strong></p>{% endif %}
+{% if paid_twice_paise %}<p class="note"><strong>The customer was paid {{ paid_twice_paise | paise }} too much.</strong> A refund and its retry were both paid.</p>{% endif %}
+
+{% if why %}
+<section>
+  <h2>Why it needs you</h2>
+  {% for line in why %}<p>{{ line }}</p>{% endfor %}
+</section>
+{% endif %}
+
+<section>
+  <h2>What the provider said</h2>
+  {% if said %}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>First heard (UTC)</th><th>It said</th><th class="num">Amount</th><th>How</th><th class="num">Times</th><th>Event</th></tr></thead>
+    <tbody>
+    {% for item in said %}
+      <tr>
+        <td>{{ item.first_at[:19] | replace("T", " ") }}</td>
+        <td><span class="chip {{ item.status }}">{{ item.status }}</span></td>
+        <td class="num">{% if item.currency == "INR" %}{{ item.amount_paise | paise }}{% else %}{{ item.amount_paise }} {{ item.currency }}{% endif %}</td>
+        <td>{{ "we asked" if item.source == "lookup" else "it told us" }}</td>
+        <td class="num">{{ item.times }}</td>
+        <td><code>{{ item.event_id }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p>Nothing yet.</p>{% endif %}
+  {% if can_ask %}
+  <form method="post" action="/reviews/{{ workspace.workspace_id | urlencode }}/{{ row.refund_id | urlencode }}/ask" class="actions">
+    <button type="submit">Ask the provider now</button>
+  </form>
+  {% endif %}
+</section>
+
+{% if related %}
+<section>
+  <h2>Linked refunds</h2>
+  {% for other in related %}
+  <p><a href="/reviews/{{ workspace.workspace_id | urlencode }}/{{ other.refund_id | urlencode }}">{{ other.refund_id }}</a>
+    <span class="chip {{ other.status }}">{{ other.status }}</span>
+    {{ "is the refund this one replaced" if other.refund_id == row.retry_of else "is a retry of this one" }}</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if waiting %}
+<section>
+  <h2>Your decision</h2>
+  <p>Check the provider's own dashboard or the bank statement first. This page only records what you found. It sends no money.</p>
+  <form method="post" class="decide">
+    <input type="hidden" name="seen" value="{{ row.mark }}">
+    <fieldset>
+      <legend>Did the customer get this {{ row.amount_paise | paise }}?</legend>
+      <label><input type="radio" name="verdict" value="paid" required> Yes, they were paid</label>
+      <label><input type="radio" name="verdict" value="not_paid"> No, they were not paid</label>
+    </fieldset>
+    <label for="reason">How do you know?</label>
+    <textarea id="reason" name="reason" rows="3" maxlength="500" required></textarea>
+    <button type="submit" class="btn">Save decision as {{ reviewer }}</button>
+  </form>
+</section>
+{% endif %}
+
+{% if history %}
+<section>
+  <h2>Decisions so far</h2>
+  {% for item in history %}
+  <p><strong>{{ item.reviewer }}</strong> said {{ "paid" if item.verdict == "paid" else "not paid" }} at {{ item.decided_at[:19] | replace("T", " ") }} UTC: {{ item.reason }}</p>
+  {% endfor %}
+  {% if not row.decided_by %}<p class="muted">New information arrived after the last decision, so it no longer settles this refund on its own.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

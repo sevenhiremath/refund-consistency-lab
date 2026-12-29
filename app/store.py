@@ -10,6 +10,7 @@ from app.db import open_database
 from app.domain.model import (
     CANONICAL_PENDING,
     CANONICAL_REVIEW,
+    Decision,
     Delivery,
     Observation,
     Payment,
@@ -132,6 +133,25 @@ SCHEMA = (
     """,
     """
     CREATE INDEX IF NOT EXISTS ix_sends_open ON sends (next_try_at) WHERE state = 'open'
+    """,
+    # What people decided. Rows are only ever added, so the history stays.
+    """
+    CREATE TABLE IF NOT EXISTS decisions (
+        run_id TEXT NOT NULL,
+        refund_id TEXT NOT NULL,
+        seq BIGINT NOT NULL,
+        verdict TEXT NOT NULL CHECK (verdict IN ('paid', 'not_paid')),
+        reviewer TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        seen TEXT NOT NULL,
+        decided_at TEXT NOT NULL,
+        PRIMARY KEY (run_id, refund_id, seq),
+        FOREIGN KEY (run_id, refund_id) REFERENCES refund_intents (run_id, refund_id)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_refund_states_review
+        ON refund_states (run_id) WHERE status = 'review'
     """,
     # Scheduler bookkeeping. The cursor advances in the same transaction as the
     # delivery it consumed, so a failed step does not eat a scheduled delivery.
@@ -387,7 +407,8 @@ class Store:
             # A retry is judged on the evidence as it stands under the write lock, so
             # a late success cannot slip in between the check and the insert.
             deliveries = self._deliveries(conn, run_id) if refund.retry_of else ()
-            result = admit(payment, intents, refund, deliveries)
+            decisions = self._decisions(conn, run_id) if refund.retry_of else ()
+            result = admit(payment, intents, refund, deliveries, decisions)
 
             if result.accepted and result.reason == "accepted":
                 existing = len(
@@ -551,6 +572,109 @@ class Store:
                 "SELECT refund_id, state FROM sends WHERE run_id = ?", (run_id,)
             ).fetchall()
         return {row["refund_id"]: row["state"] for row in rows}
+
+    # -- decisions by a person --------------------------------------------
+
+    def decide(self, run_id: str, payment_id: str, decision: Decision) -> str:
+        """Save a person's decision, or say why it cannot be saved.
+
+        Returns "saved", "not_waiting" when nobody needs to decide this refund, or
+        "evidence_changed" when something new arrived after they opened the page.
+        """
+        with self.db.write(run_id) as conn:
+            payment = self._payment(conn, run_id, payment_id)
+            row = self._settle(conn, run_id, payment).row(decision.refund_id)
+            sending = conn.execute(
+                "SELECT state FROM sends WHERE run_id = ? AND refund_id = ?",
+                (run_id, decision.refund_id),
+            ).fetchone()
+            stuck = sending is not None and sending["state"] == "stuck"
+            if row.status != CANONICAL_REVIEW and not (
+                stuck and row.status == CANONICAL_PENDING
+            ):
+                return "not_waiting"
+            if row.mark != decision.seen:
+                return "evidence_changed"
+            seq = conn.execute(
+                """
+                SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM decisions
+                WHERE run_id = ? AND refund_id = ?
+                """,
+                (run_id, decision.refund_id),
+            ).fetchone()["next"]
+            conn.execute(
+                """
+                INSERT INTO decisions
+                    (run_id, refund_id, seq, verdict, reviewer, reason, seen, decided_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    decision.refund_id,
+                    seq,
+                    decision.verdict,
+                    decision.reviewer,
+                    decision.reason,
+                    decision.seen,
+                    _now(),
+                ),
+            )
+            # The person has answered for this refund, so the app must not pay it now.
+            conn.execute(
+                """
+                UPDATE sends SET state = 'cancelled'
+                WHERE run_id = ? AND refund_id = ? AND state IN ('open', 'stuck')
+                """,
+                (run_id, decision.refund_id),
+            )
+            self._apply_projections(conn, run_id)
+            return "saved"
+
+    def waiting_for_a_person(self, limit: int = 100) -> tuple[dict, ...]:
+        """Every real refund somebody has to look at, oldest workspace first."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT s.run_id, s.refund_id, s.status, s.reasons, i.payment_id,
+                       i.amount_paise, q.state AS send
+                FROM refund_states s
+                JOIN runs r ON r.run_id = s.run_id AND r.kind = 'integration'
+                JOIN refund_intents i
+                    ON i.run_id = s.run_id AND i.refund_id = s.refund_id
+                LEFT JOIN sends q ON q.run_id = s.run_id AND q.refund_id = s.refund_id
+                WHERE s.status = 'review' OR (q.state = 'stuck' AND s.status = 'pending')
+                ORDER BY r.created_at, s.run_id, s.refund_id
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return tuple(dict(row) for row in rows)
+
+    def what_was_said(self, run_id: str, refund_id: str) -> tuple[dict, ...]:
+        """Each different message about a refund, and how many times it arrived."""
+        with self.db.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT event_id, status, amount_paise, currency, source,
+                       COUNT(*) AS times, MIN(received_at) AS first_at, MIN(seq) AS first_seq
+                FROM deliveries WHERE run_id = ? AND refund_id = ?
+                GROUP BY event_id, status, amount_paise, currency, source
+                ORDER BY first_seq LIMIT 100
+                """,
+                (run_id, refund_id),
+            ).fetchall()
+            return tuple(dict(row) for row in rows)
+
+    def decision_history(self, run_id: str, refund_id: str) -> tuple[dict, ...]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT verdict, reviewer, reason, decided_at FROM decisions
+                WHERE run_id = ? AND refund_id = ? ORDER BY seq
+                """,
+                (run_id, refund_id),
+            ).fetchall()
+            return tuple(dict(row) for row in rows)
 
     # -- delivery processing ---------------------------------------------
 
@@ -860,7 +984,10 @@ class Store:
 
     def _settle(self, conn: Any, run_id: str, payment: Payment) -> PaymentResult:
         return settle(
-            payment, self._intents(conn, run_id), self._evidence(conn, run_id)
+            payment,
+            self._intents(conn, run_id),
+            self._evidence(conn, run_id),
+            self._decisions(conn, run_id),
         )
 
     def refund_states(self, run_id: str) -> dict[str, dict]:
@@ -914,6 +1041,16 @@ class Store:
             if payment.payment_id == payment_id:
                 return payment
         raise ValueError("unknown payment %r" % (payment_id,))
+
+    def _decisions(self, conn: Any, run_id: str) -> tuple[Decision, ...]:
+        rows = conn.execute(
+            """
+            SELECT refund_id, verdict, reviewer, reason, seen
+            FROM decisions WHERE run_id = ? ORDER BY refund_id, seq
+            """,
+            (run_id,),
+        ).fetchall()
+        return tuple(Decision(**dict(row)) for row in rows)
 
     def _evidence(self, conn: Any, run_id: str) -> tuple[Observation, ...]:
         rows = conn.execute(

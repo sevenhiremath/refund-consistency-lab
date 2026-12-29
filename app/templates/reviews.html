@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Refunds to review{% endblock %}
+{% block content %}
+<p class="eyebrow">Signed in as {{ reviewer }}</p>
+<h1>Refunds to review</h1>
+<p class="lede">The app could not decide these safely. None of this money is counted as refunded.</p>
+{% if waiting %}
+<div class="scroll">
+<table>
+  <thead><tr><th>Refund</th><th>Payment</th><th class="num">Amount</th><th>Why</th><th></th></tr></thead>
+  <tbody>
+  {% for item in waiting %}
+    <tr>
+      <td><code>{{ item.refund_id }}</code></td>
+      <td><code>{{ item.payment_id }}</code></td>
+      <td class="num">{{ item.amount_paise | paise }}</td>
+      <td>{% for line in item.why %}<div>{{ line }}</div>{% endfor %}</td>
+      <td><a href="/reviews/{{ item.run_id | urlencode }}/{{ item.refund_id | urlencode }}">Open <span class="muted">{{ item.refund_id }}</span></a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>Nothing is waiting. Every refund is settled or still in progress.</p>
+{% endif %}
+{% endblock %}

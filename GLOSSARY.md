@@ -37,7 +37,7 @@ An answer we got by asking the provider about a refund, instead of waiting to be
 _Avoid_: Poll, sync
 
 **Confirmed failure**:
-A refund that reads as failed and whose latest lookup also says failed. Only this can be retried.
+A refund that reads as failed, and either its latest lookup also says failed or a person decided it was not paid. Only this can be retried.
 
 **Sender**:
 The part of the app that asks the provider to pay a refund. It saves a note before it asks, so a crash can be noticed.
@@ -53,3 +53,10 @@ The provider gave no usable answer after eight tries. The money may or may not h
 **Review**:
 The evidence for a refund disagrees, so its money is not counted as refunded and a person needs to look.
 _Avoid_: Error
+
+**Decision**:
+A named person's answer to "did the customer get this money?", with a reason. It covers the evidence they saw. New evidence that disagrees sends the refund back to review.
+_Avoid_: Override, approval
+
+**Reviewer**:
+A person allowed to make decisions. Each one signs in under their own name.

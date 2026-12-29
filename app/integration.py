@@ -56,6 +56,7 @@ class WorkspaceStatus:
     currency: str
     confirmed_paise: int
     review_paise: int
+    paid_twice_paise: int
     refunds: tuple[dict[str, Any], ...]
     findings: tuple[dict[str, Any], ...]
     unmatched: tuple[dict[str, Any], ...]
@@ -73,6 +74,7 @@ class WorkspaceStatus:
             "totals": {
                 "confirmed_paise": self.confirmed_paise,
                 "review_paise": self.review_paise,
+                "paid_twice_paise": self.paid_twice_paise,
             },
             "refunds": list(self.refunds),
             "findings": list(self.findings),
@@ -260,6 +262,7 @@ class IntegrationService:
             currency=workspace.currency,
             confirmed_paise=report.confirmed_paise,
             review_paise=report.review_paise,
+            paid_twice_paise=report.paid_twice_paise,
             refunds=tuple(refunds),
             findings=findings,
             unmatched=unmatched,
@@ -298,6 +301,7 @@ class IntegrationService:
             "review_paise": row.review_paise,
             "reasons": list(row.reasons),
             "retry_of": row.retry_of,
+            "decided_by": row.decided_by,
         }
 
     def _refund_view(self, report: Any, refund_id: str) -> dict[str, Any] | None:

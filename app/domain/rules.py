@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from typing import Collection, Iterable, Sequence
 
@@ -12,6 +13,7 @@ from app.domain.model import (
     STATUS_PENDING,
     STATUS_SUCCEEDED,
     AdmissionResult,
+    Decision,
     Delivery,
     Observation,
     Payment,
@@ -27,6 +29,7 @@ REASON_AMOUNT_MISMATCH = "amount_mismatch"
 REASON_CURRENCY_MISMATCH = "currency_mismatch"
 REASON_EVENT_IDENTITY_CONFLICT = "event_identity_conflict"
 REASON_ORIGINAL_UNSETTLED = "original_unsettled"
+REASON_DECISION_OUTDATED = "decision_outdated"
 
 
 def admit(
@@ -34,6 +37,7 @@ def admit(
     intents: Sequence[RefundIntent],
     candidate: RefundIntent,
     deliveries: Sequence[Delivery] = (),
+    decisions: Sequence[Decision] = (),
 ) -> AdmissionResult:
     """Admit a refund intent, or refuse it before the provider is ever asked.
 
@@ -55,7 +59,7 @@ def admit(
         return AdmissionResult(False, "refund_id_conflict", tuple(intents))
 
     if candidate.retry_of is not None:
-        refusal = _retry_refusal(payment, intents, candidate, deliveries)
+        refusal = _retry_refusal(payment, intents, candidate, deliveries, decisions)
         if refusal is not None:
             return AdmissionResult(False, refusal, tuple(intents))
     else:
@@ -73,6 +77,7 @@ def _retry_refusal(
     intents: Sequence[RefundIntent],
     retry: RefundIntent,
     deliveries: Sequence[Delivery],
+    decisions: Sequence[Decision],
 ) -> str | None:
     """Why this retry is unsafe, or None when it is safe."""
     original = next(
@@ -95,8 +100,12 @@ def _retry_refusal(
         return "already_retried"
 
     evidence = [delivery.observation for delivery in deliveries]
-    if settle(payment, intents, evidence).row(original.refund_id).status != CANONICAL_FAILED:
+    result = settle(payment, intents, evidence, decisions).row(original.refund_id)
+    if result.status != CANONICAL_FAILED:
         return "original_not_failed"
+    if result.decided_by is not None:
+        # A named person checked and says the money never arrived.
+        return None
 
     # A failed notification alone is not enough: we must have asked, and the latest
     # answer must be "failed". Order is safe to use here because these are our own
@@ -114,15 +123,19 @@ def _retry_refusal(
 def hold_unsafe_retries(
     intents: Sequence[RefundIntent],
     states: dict[str, RefundState],
+    decided: Collection[str] = (),
 ) -> dict[str, RefundState]:
     """Send a retry to review when any refund before it is no longer failed.
 
     If the original worked after all, the customer may have been paid twice. Neither
-    refund is counted until a person has looked.
+    refund is counted until a person has looked. A refund someone already decided is
+    left as they decided it.
     """
     by_id = {intent.refund_id: intent for intent in intents}
     held = dict(states)
     for intent in intents:
+        if intent.refund_id in decided:
+            continue
         original = intent.retry_of
         while original is not None:
             if states[original].status != CANONICAL_FAILED:
@@ -140,6 +153,57 @@ def hold_unsafe_retries(
                 break
             original = by_id[original].retry_of
     return held
+
+
+def evidence_mark(observations: Iterable[Observation], event_reused: bool) -> str:
+    """A short name for what has been said about one refund.
+
+    Repeats leave it the same. Anything new changes it, and that is how we notice that a
+    decision was made before the news arrived.
+    """
+    said = sorted({(o.status, o.amount_paise, o.currency) for o in observations})
+    return hashlib.sha256(repr((said, event_reused)).encode("utf-8")).hexdigest()[:16]
+
+
+def apply_decision(
+    intent: RefundIntent, state: RefundState, mark: str, decision: Decision
+) -> tuple[RefundState, bool]:
+    """The refund's state once a person has spoken, and whether their word still holds."""
+    if decision.seen == mark:
+        paid = decision.status == CANONICAL_SUCCEEDED
+        confirmed = intent.amount_paise if paid else 0
+        return RefundState(intent.refund_id, decision.status, confirmed, 0), True
+    if state.status == decision.status:
+        # New evidence arrived and agrees with the person.
+        return state, False
+    return (
+        RefundState(
+            refund_id=intent.refund_id,
+            status=CANONICAL_REVIEW,
+            confirmed_paise=0,
+            review_paise=intent.amount_paise,
+            reasons=tuple(sorted({*state.reasons, REASON_DECISION_OUTDATED})),
+        ),
+        False,
+    )
+
+
+def _paid_twice(
+    intents: Sequence[RefundIntent], states: dict[str, RefundState]
+) -> int:
+    """Money sent more than once for the same refund, counting every retry."""
+    by_id = {intent.refund_id: intent for intent in intents}
+    extra = 0
+    for intent in intents:
+        if states[intent.refund_id].status != CANONICAL_SUCCEEDED:
+            continue
+        original = intent.retry_of
+        while original is not None:
+            if states[original].status == CANONICAL_SUCCEEDED:
+                extra += intent.amount_paise
+                break
+            original = by_id[original].retry_of
+    return extra
 
 
 def _claims(observations: Iterable[Observation]) -> dict[str, set[tuple[str, str, int, str]]]:
@@ -263,10 +327,12 @@ def settle(
     payment: Payment,
     intents: Sequence[RefundIntent],
     observations: Sequence[Observation],
+    decisions: Sequence[Decision] = (),
 ) -> PaymentResult:
     """Decide every refund of one payment from the evidence for it.
 
-    Repeated evidence changes nothing, so a caller may leave repeats out.
+    Repeated evidence changes nothing, so a caller may leave repeats out. Decisions come
+    oldest first, and only the newest one for a refund counts.
     """
     scoped = tuple(
         sorted(
@@ -290,13 +356,23 @@ def settle(
     conflicts = conflicted_event_ids(
         observation for claims in evidence.values() for observation in claims
     )
-    states = hold_unsafe_retries(
-        scoped,
-        {
-            intent.refund_id: classify(intent, evidence[intent.refund_id], conflicts)
-            for intent in scoped
-        },
-    )
+    latest = {decision.refund_id: decision for decision in decisions}
+    states: dict[str, RefundState] = {}
+    marks: dict[str, str] = {}
+    decided_by: dict[str, str] = {}
+    for intent in scoped:
+        name = intent.refund_id
+        states[name] = classify(intent, evidence[name], conflicts)
+        marks[name] = evidence_mark(
+            evidence[name], any(claim.event_id in conflicts for claim in evidence[name])
+        )
+        if name in latest:
+            states[name], holds = apply_decision(
+                intent, states[name], marks[name], latest[name]
+            )
+            if holds:
+                decided_by[name] = latest[name].reviewer
+    states = hold_unsafe_retries(scoped, states, decided_by)
 
     rows = tuple(
         RefundResult(
@@ -307,6 +383,8 @@ def settle(
             review_paise=states[intent.refund_id].review_paise,
             reasons=states[intent.refund_id].reasons,
             retry_of=intent.retry_of,
+            mark=marks[intent.refund_id],
+            decided_by=decided_by.get(intent.refund_id),
         )
         for intent in scoped
     )
@@ -317,6 +395,7 @@ def settle(
         confirmed_paise=sum(row.confirmed_paise for row in rows),
         review_paise=sum(row.review_paise for row in rows),
         rows=rows,
+        paid_twice_paise=_paid_twice(scoped, states),
         unmatched=tuple(
             sorted(
                 unmatched,

@@ -186,6 +186,21 @@
     }
     input[type="number"] { width: 5.2rem; }
 
+    /* review form */
+    .decide { display: grid; gap: 0.7rem; justify-items: start; max-width: 40rem; margin-top: 0.8rem; }
+    .decide fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 0.35rem; }
+    .decide legend { padding: 0; margin-bottom: 0.4rem; }
+    textarea {
+      font: inherit;
+      font-size: 0.9rem;
+      width: 100%;
+      padding: 0.5rem 0.6rem;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--bg);
+      color: var(--text);
+    }
+
     :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .rail :focus-visible { outline-color: var(--focus); }
 
