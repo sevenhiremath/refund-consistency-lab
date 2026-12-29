@@ -58,6 +58,9 @@ reports degraded instead of failing when WAL is refused.
 
 ## Outbound in doubt is a headless test
 
+That test was never written, and nothing was sent at the time. Changed later: see "Save a
+note, then pay".
+
 Chosen over a second comparison screen.
 Why: the request timeout case is where idempotency keys matter but it needs a second
 surface and about two more hours of UI.
@@ -404,3 +407,38 @@ often, so a second event that repeats the first adds nothing. The full history i
 `deliveries`. The naive side of the demo needs it, because counting repeats is its bug.
 Cost: one more table that must agree with the history. `tests/test_evidence.py` builds random
 histories and checks that both give the same answer after every delivery.
+
+## Save a note, then pay
+
+Chosen over paying first and saving the result after.
+Why: the app can die at any moment, and it cannot save and pay in one step because the
+money is on someone else's computer. Paying first means a crash leaves no trace, so the next
+run pays again. Saving first means the next run knows the money may be gone and asks before
+paying.
+Cost: a crash before the payment costs one extra question to the provider. A refund that was
+being sent waits up to 30 seconds before it is picked up again.
+
+## Two protections, because either can be missing
+
+After a crash the sender looks the refund up, and if it has to pay it uses the same
+reference as before.
+Why: a provider that remembers references will not pay the same one twice. A provider that
+does not remember them can still answer a lookup. The crash tests pass with the reference
+memory switched off.
+Cost: a provider with neither is not safe with this design. A lookup that is out of date is
+only safe if the provider also remembers references.
+
+## The evidence is checked again just before paying
+
+Chosen over trusting the approval given when the refund was registered.
+Why: a retry can sit in the queue while its original turns out to have worked. Then it waits
+instead of paying.
+Cost: a small gap remains between that check and the payment. News that arrives in that gap
+sends the refunds to review after the money has moved.
+
+## Sending is asked for, once, when the refund is created
+
+Chosen over sending every registered refund.
+Why: existing callers send refunds themselves. Sending those too would pay twice. For the
+same reason, repeating an old request with `send` does not start a payment.
+Cost: a caller that forgot `send` has to send that refund itself.

@@ -39,6 +39,17 @@ _Avoid_: Poll, sync
 **Confirmed failure**:
 A refund that reads as failed and whose latest lookup also says failed. Only this can be retried.
 
+**Sender**:
+The part of the app that asks the provider to pay a refund. It saves a note before it asks, so a crash can be noticed.
+_Avoid_: Worker, job runner
+
+**Reference**:
+Our name for a refund at the provider: the workspace ID and the refund ID together. Using it again means "the same refund", never "another one".
+_Avoid_: Idempotency key
+
+**Stuck**:
+The provider gave no usable answer after eight tries. The money may or may not have moved, so a person needs to look.
+
 **Review**:
 The evidence for a refund disagrees, so its money is not counted as refunded and a person needs to look.
-_Avoid_: Error, stuck
+_Avoid_: Error

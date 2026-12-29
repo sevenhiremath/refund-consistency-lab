@@ -8,6 +8,8 @@ from typing import Any
 
 from app.db import open_database
 from app.domain.model import (
+    CANONICAL_PENDING,
+    CANONICAL_REVIEW,
     Delivery,
     Observation,
     Payment,
@@ -115,6 +117,22 @@ SCHEMA = (
         FOREIGN KEY (run_id) REFERENCES runs (run_id)
     )
     """,
+    # One row per refund that this app sends itself. "tries" goes up, and is committed,
+    # before the provider is asked. That is how a crash is noticed later.
+    """
+    CREATE TABLE IF NOT EXISTS sends (
+        run_id TEXT NOT NULL,
+        refund_id TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('open', 'done', 'stuck', 'cancelled')),
+        tries BIGINT NOT NULL DEFAULT 0,
+        next_try_at DOUBLE PRECISION NOT NULL,
+        PRIMARY KEY (run_id, refund_id),
+        FOREIGN KEY (run_id, refund_id) REFERENCES refund_intents (run_id, refund_id)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS ix_sends_open ON sends (next_try_at) WHERE state = 'open'
+    """,
     # Scheduler bookkeeping. The cursor advances in the same transaction as the
     # delivery it consumed, so a failed step does not eat a scheduled delivery.
     """
@@ -163,6 +181,18 @@ class IngestResult:
     event_id: str
     outcome: str
     recorded: bool
+
+
+@dataclass(frozen=True)
+class SendJob:
+    """One refund the sender now owns for a while."""
+
+    run_id: str
+    refund_id: str
+    amount_paise: int
+    tries: int
+    # False when new evidence means paying could be wrong. Looking up is still fine.
+    may_pay: bool
 
 
 def _now() -> str:
@@ -326,6 +356,7 @@ class Store:
         run_id: str,
         refund: RefundIntent,
         max_refunds: int | None = None,
+        send_at: float | None = None,
     ) -> AdmissionResult:
         """Admit a refund inside one write transaction.
 
@@ -338,6 +369,10 @@ class Store:
         registrations both pass and leave the workspace one over the limit. An
         identical retry is still admitted, because the domain returns
         ``already_admitted`` before the count is considered.
+
+        With ``send_at`` the refund is also queued for sending, in the same
+        transaction. Only a new refund is ever queued. Repeating an old request cannot
+        start a payment, because the caller may have sent that refund already.
         """
         with self.db.write(run_id) as conn:
             row = conn.execute(
@@ -381,7 +416,141 @@ class Store:
                 # refund with no notifications still reads as pending rather than
                 # missing.
                 self._apply_projections(conn, run_id)
+                if send_at is not None:
+                    conn.execute(
+                        """
+                        INSERT INTO sends (run_id, refund_id, state, next_try_at)
+                        VALUES (?, ?, 'open', ?)
+                        """,
+                        (run_id, refund.refund_id, send_at),
+                    )
             return result
+
+    # -- sending ---------------------------------------------------------
+
+    def claim_send(self, now: float, hold_until: float) -> SendJob | None:
+        """Take the next refund that is due and save that we are about to ask.
+
+        The evidence is read again here. A retry may have been approved an hour ago, and
+        its original may have worked since. Then the retry waits instead of paying.
+        """
+        while True:
+            with self.db.read() as conn:
+                due = conn.execute(
+                    """
+                    SELECT run_id, refund_id FROM sends
+                    WHERE state = 'open' AND next_try_at <= ?
+                    ORDER BY next_try_at LIMIT 1
+                    """,
+                    (now,),
+                ).fetchone()
+            if due is None:
+                return None
+            run_id, refund_id = due["run_id"], due["refund_id"]
+            with self.db.write(run_id) as conn:
+                row = conn.execute(
+                    """
+                    SELECT s.tries, i.amount_paise, r.status
+                    FROM sends s
+                    JOIN refund_intents i
+                        ON i.run_id = s.run_id AND i.refund_id = s.refund_id
+                    JOIN refund_states r
+                        ON r.run_id = s.run_id AND r.refund_id = s.refund_id
+                    WHERE s.run_id = ? AND s.refund_id = ?
+                        AND s.state = 'open' AND s.next_try_at <= ?
+                    """,
+                    (run_id, refund_id, now),
+                ).fetchone()
+                if row is None:
+                    continue  # another sender took it first
+                if row["tries"] == 0 and row["status"] != CANONICAL_PENDING:
+                    # Never sent, and no longer safe to send. In review it waits for a
+                    # person. Already settled, there is nothing left to send.
+                    waiting = row["status"] == CANONICAL_REVIEW
+                    self._set_send(
+                        conn, run_id, refund_id, "open" if waiting else "cancelled", 0, hold_until
+                    )
+                    continue
+                tries = row["tries"] + 1
+                self._set_send(conn, run_id, refund_id, "open", tries, hold_until)
+                return SendJob(
+                    run_id,
+                    refund_id,
+                    row["amount_paise"],
+                    tries,
+                    may_pay=row["status"] == CANONICAL_PENDING,
+                )
+
+    def postpone_send(self, job: SendJob, until: float) -> None:
+        with self.db.write(job.run_id) as conn:
+            conn.execute(
+                """
+                UPDATE sends SET next_try_at = ?
+                WHERE run_id = ? AND refund_id = ? AND state = 'open' AND tries = ?
+                """,
+                (until, job.run_id, job.refund_id, job.tries),
+            )
+
+    def give_up_send(self, job: SendJob, why: str) -> None:
+        """Stop trying and leave a finding, so a person sees it."""
+        with self.db.write(job.run_id) as conn:
+            changed = conn.execute(
+                """
+                UPDATE sends SET state = 'stuck'
+                WHERE run_id = ? AND refund_id = ? AND state = 'open' AND tries = ?
+                """,
+                (job.run_id, job.refund_id, job.tries),
+            ).rowcount
+            if changed:
+                self._add_finding(
+                    conn,
+                    job.run_id,
+                    "send_stuck:%s" % job.refund_id,
+                    "send_stuck",
+                    refund_id=job.refund_id,
+                    event_id=None,
+                    detail="no usable answer after %d tries, last: %s" % (job.tries, why),
+                )
+
+    def save_answer(
+        self,
+        run_id: str,
+        refund_id: str,
+        name: str,
+        status: str,
+        amount_paise: int,
+        *,
+        finish_send: bool = False,
+    ) -> IngestResult:
+        """Record what the provider told us directly, and close the send with it."""
+        provider = self.run_info(run_id)["provider"]
+        claim = Observation(name, refund_id, status, amount_paise)
+        with self.db.write(run_id) as conn:
+            result = self._ingest(conn, run_id, provider, Delivery(name, claim, "lookup"))
+            if finish_send:
+                conn.execute(
+                    "UPDATE sends SET state = 'done' WHERE run_id = ? AND refund_id = ?",
+                    (run_id, refund_id),
+                )
+            return result
+
+    def _set_send(
+        self, conn: Any, run_id: str, refund_id: str, state: str, tries: int, until: float
+    ) -> None:
+        conn.execute(
+            """
+            UPDATE sends SET state = ?, tries = ?, next_try_at = ?
+            WHERE run_id = ? AND refund_id = ?
+            """,
+            (state, tries, until, run_id, refund_id),
+        )
+
+    def send_states(self, run_id: str) -> dict[str, str]:
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT refund_id, state FROM sends WHERE run_id = ?", (run_id,)
+            ).fetchall()
+        return {row["refund_id"]: row["state"] for row in rows}
 
     # -- delivery processing ---------------------------------------------
 

@@ -1,4 +1,4 @@
-# The service with PostgreSQL, on this machine only.
+# The service with PostgreSQL and a pretend payment provider, on this machine only.
 #   docker compose up --build
 # The password is for local use. Set your own values anywhere else.
 services:
@@ -20,11 +20,21 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:local-only@db:5432/refunds
       INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-local-demo-key}
+      PROVIDER_URL: http://provider:8050
     ports:
       - "127.0.0.1:7860:7860"
     depends_on:
       db:
         condition: service_healthy
+
+  # Moves no real money. It only keeps a list of what it would have paid.
+  provider:
+    build: .
+    command: python -m uvicorn app.sim.fake_provider:app --host 0.0.0.0 --port 8050
+    healthcheck:
+      disable: true
+    ports:
+      - "127.0.0.1:8050:8050"
 
 volumes:
   refund-data:

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 from app.domain.model import Delivery, Observation, Payment, RefundIntent
+from app.provider import NoAnswer, Provider
+from app.sender import reference
 from app.store import AdmissionResult, IngestResult, Store
 
 
@@ -85,8 +88,9 @@ class IntegrationService:
     protected result only.
     """
 
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, provider: Provider | None = None) -> None:
         self.store = store
+        self.provider = provider
 
     # -- setup -----------------------------------------------------------
 
@@ -117,15 +121,46 @@ class IntegrationService:
         refund_id: str,
         amount_paise: int,
         retry_of: str | None = None,
+        send: bool = False,
     ) -> AdmissionResult:
+        """Admit a refund. With ``send`` this app also asks the provider to pay it."""
         workspace = self._workspace(workspace_id)
+        if send and self.provider is None:
+            raise IntegrationError(409, "this server has no provider to send refunds to")
         intent = RefundIntent(
             refund_id, workspace.payment_id, amount_paise, retry_of=retry_of
         )
         # The limit is enforced inside the admission transaction, not here.
         return self.store.admit(
-            workspace_id, intent, max_refunds=MAX_REFUNDS_PER_WORKSPACE
+            workspace_id,
+            intent,
+            max_refunds=MAX_REFUNDS_PER_WORKSPACE,
+            send_at=time.time() if send else None,
         )
+
+    def ask_provider(self, workspace_id: str, refund_id: str) -> DeliveryOutcome:
+        """Ask the provider about one refund now and record the answer."""
+        workspace = self._workspace(workspace_id)
+        if self.provider is None:
+            raise IntegrationError(409, "this server has no provider to ask")
+        if not self.store.refund_exists(workspace_id, refund_id):
+            raise IntegrationError(404, "unknown refund")
+        try:
+            answer = self.provider.look_up(reference(workspace_id, refund_id))
+        except NoAnswer as exc:
+            raise IntegrationError(502, "no usable answer from the provider") from exc
+        outcome, recorded = "not_known_to_provider", False
+        if answer is not None:
+            saved = self.store.save_answer(
+                workspace_id,
+                refund_id,
+                "ask:%s:%s" % (refund_id, uuid.uuid4().hex[:12]),
+                answer.status,
+                answer.amount_paise,
+            )
+            outcome, recorded = saved.outcome, saved.recorded
+        report = self.store.result(workspace_id, workspace.payment_id)
+        return DeliveryOutcome(outcome, recorded, self._refund_view(report, refund_id))
 
     # -- processing ------------------------------------------------------
 
@@ -190,7 +225,11 @@ class IntegrationService:
         workspace = self._workspace(workspace_id)
         report = self.store.result(workspace_id, workspace.payment_id)
 
-        refunds = [self._row_view(row) for row in report.rows]
+        sends = self.store.send_states(workspace_id)
+        # "send" is None when the caller sends the refund itself.
+        refunds = [
+            {**self._row_view(row), "send": sends.get(row.refund_id)} for row in report.rows
+        ]
 
         findings = tuple(
             {

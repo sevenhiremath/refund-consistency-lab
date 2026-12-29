@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,8 @@ from app.integration import IntegrationError, IntegrationService
 from app.integration_api import router as integration_router
 from app.lab_service import LabService
 from app.pages import router as pages_router
+from app.provider import HttpProvider
+from app.sender import Sender
 from app.sim.store import LabStore
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -37,12 +40,20 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         store = None
+        worker = None
+        stop = threading.Event()
         try:
             store = LabStore(resolved.database)
             store.initialize()
             application.state.lab = LabService(store, fixtures_dir, resolved.git_sha)
-            application.state.integration = IntegrationService(store)
+            provider = HttpProvider(resolved.provider_url) if resolved.provider_url else None
+            application.state.integration = IntegrationService(store, provider)
             application.state.lab_error = None
+            if provider is not None:
+                worker = threading.Thread(
+                    target=Sender(store, provider).run_forever, args=(stop,), daemon=True
+                )
+                worker.start()
         except (*db.ERRORS, OSError, ValueError) as exc:
             # /health still reports the database problem, and pages explain it,
             # instead of the process failing to start with no diagnosis.
@@ -50,6 +61,9 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
             application.state.integration = None
             application.state.lab_error = "%s: %s" % (type(exc).__name__, exc)
         yield
+        stop.set()
+        if worker is not None:
+            worker.join(timeout=15)
         if store is not None:
             store.close()
 

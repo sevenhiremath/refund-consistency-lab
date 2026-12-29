@@ -1,8 +1,10 @@
 """HTTP surface for an application's trusted backend.
 
 This is not a payment provider webhook endpoint. It accepts already normalized
-observations from a caller we trust and does not verify provider signatures. Nothing
-here performs a refund, sends a notification, or asks a provider for the truth.
+observations from a caller we trust and does not verify provider signatures.
+
+A refund is only sent by this app when the caller asks for it with ``send`` and the server
+has a provider configured. Otherwise the caller sends it and reports what happened.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ class RegisterRefundBody(BaseModel):
     refund_id: Identifier
     amount_paise: Paise
     retry_of: Identifier | None = None
+    send: Annotated[bool, Field(strict=True)] = False
 
 
 class SubmitLookupBody(BaseModel):
@@ -142,7 +145,7 @@ def register_refund(
 
     try:
         result = service.register_refund(
-            workspace_id, body.refund_id, body.amount_paise, body.retry_of
+            workspace_id, body.refund_id, body.amount_paise, body.retry_of, body.send
         )
     except MoneyError as exc:
         raise IntegrationError(422, str(exc)) from exc
@@ -196,6 +199,11 @@ def submit_lookup(
         amount_paise=body.amount_paise,
     )
     return _outcome_response(outcome)
+
+
+@router.post("/workspaces/{workspace_id}/refunds/{refund_id}/ask")
+def ask_provider(workspace_id: str, refund_id: str, request: Request) -> JSONResponse:
+    return _outcome_response(_service(request).ask_provider(workspace_id, refund_id))
 
 
 def _outcome_response(outcome: DeliveryOutcome) -> JSONResponse:

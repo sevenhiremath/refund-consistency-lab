@@ -15,6 +15,8 @@ class Settings:
     # A PostgreSQL URL, or the path of a SQLite file.
     database: Path | str
     git_sha: str
+    # Where refunds are sent. Empty means this server never sends any.
+    provider_url: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -23,6 +25,7 @@ class Settings:
         return cls(
             database=url or Path(os.environ.get("LAB_DB_PATH", DEFAULT_DB_PATH)),
             git_sha=resolve_source_commit(),
+            provider_url=os.environ.get("PROVIDER_URL", "").strip(),
         )
 
 
