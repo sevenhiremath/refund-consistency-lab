@@ -53,6 +53,11 @@ class FakeProvider:
         with self._lock:
             return self._refunds.get(reference)
 
+    def references(self) -> list[str]:
+        """Every refund this provider was asked to pay."""
+        with self._lock:
+            return list(self._refunds)
+
     def finish(self, reference: str, status: str) -> None:
         """Settle a pending refund, or correct an answer that turned out wrong."""
         with self._lock:

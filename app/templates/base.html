@@ -186,6 +186,21 @@
     }
     input[type="number"] { width: 5.2rem; }
 
+    /* story */
+    .versus { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin: 1rem 0; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+    .versus > div { padding: 0.9rem 1.1rem; min-width: 0; }
+    .versus > div + div { border-left: 1px solid var(--border-soft); }
+    .versus h3 { margin: 0; color: var(--text-soft); font-weight: 560; }
+    .versus .big { font-size: 1.7rem; line-height: 1.2; margin: 0.35rem 0 0; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    .versus .big.over { color: var(--danger); }
+    .versus .tag { display: inline-block; margin-right: 0.6rem; }
+    .scene { scroll-margin-top: 1rem; }
+    .story-next { margin-top: 1.6rem; }
+    @media (max-width: 520px) {
+      .versus { grid-template-columns: 1fr; }
+      .versus > div + div { border-left: 0; border-top: 1px solid var(--border-soft); }
+    }
+
     /* review form */
     .decide { display: grid; gap: 0.7rem; justify-items: start; max-width: 40rem; margin-top: 0.8rem; }
     .decide fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 0.35rem; }
@@ -460,14 +475,15 @@
 </head>
 <body>
   <aside class="rail">
-    <a class="brand" href="/">Refund Consistency<span>Notification processing</span></a>
+    <a class="brand" href="/">Refund Consistency<span>Refunds, paid once</span></a>
     <nav aria-label="Primary">
       <a href="/" {% if request.url.path == "/" %}aria-current="page"{% endif %}>Overview</a>
+      <a href="/story" {% if request.url.path == "/story" %}aria-current="page"{% endif %}>Story</a>
       <a href="/walkthrough" {% if request.url.path == "/walkthrough" or request.url.path.startswith("/runs/") %}aria-current="page"{% endif %}>Demo</a>
       <a href="/integrate" {% if request.url.path == "/integrate" %}aria-current="page"{% endif %}>Integrate</a>
     </nav>
     <div class="rail-foot">
-      Maintains refund records.<br>Does not move money.
+      Pays a refund once.<br>No real money moves in this demo.
     </div>
   </aside>
   <main>

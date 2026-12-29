@@ -295,8 +295,9 @@ def test_overview_states_the_scope_and_links_both_destinations(client):
     body = response.text
 
     assert response.status_code == 200
-    assert "maintains refund records" in body.lower()
-    assert "does not move money" in body.lower()
+    assert "pay a refund once" in body.lower()
+    assert "moves no real money" in body.lower()
+    assert 'href="/story"' in body
     assert 'href="/walkthrough"' in body
     assert 'href="/integrate"' in body
 
@@ -399,7 +400,7 @@ def test_integrate_says_the_adapter_used_a_documented_sample(client):
 def test_integrate_separates_lookup_from_the_adapter(client):
     body = client.get("/integrate").text
 
-    assert "Real provider lookup" in body
+    assert "A real payment provider" in body
     assert "still not implemented" in body
     # The old claim that no adapter exists is gone.
     assert "When a real provider adapter exists" not in body

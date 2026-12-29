@@ -7,6 +7,7 @@ from app.config import VERSION
 from app.errors import LabError
 from app.guided import GUIDED_STEPS, guided_step, label_for
 from app.lab_service import LabService
+from app.story import tell
 
 router = APIRouter()
 
@@ -55,6 +56,20 @@ async def index(request: Request) -> HTMLResponse:
             "scenarios": _lab(request).scenarios(),
             "guided": GUIDED_STEPS,
         },
+    )
+
+
+@router.get("/story", response_class=HTMLResponse)
+def story(request: Request) -> HTMLResponse:
+    """The story up to the chosen scene. The numbers come from a real run."""
+    scenes = tell()
+    try:
+        wanted = int(request.query_params.get("scene", "1"))
+    except ValueError:
+        wanted = 1
+    shown = scenes[: min(max(wanted, 1), len(scenes))]
+    return _templates(request).TemplateResponse(
+        request=request, name="story.html", context={"shown": shown, "total": len(scenes)}
     )
 
 

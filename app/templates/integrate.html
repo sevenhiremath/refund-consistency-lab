@@ -38,7 +38,8 @@
         <div>
           <h2>Register refund intents</h2>
           <p>Partial refunds are admitted against the captured amount before any
-            provider is asked.</p>
+            provider is asked. Add <code>retry_of</code> to replace a failed refund, or
+            <code>send</code> to have this service pay it through its own provider.</p>
           <p class="endpoint"><code>POST /v1/workspaces/{id}/refunds</code></p>
         </div>
       </li>
@@ -57,6 +58,16 @@
           <h2>Read status and evidence</h2>
           <p>Confirmed amounts, amounts under review, and the stored reasons.</p>
           <p class="endpoint"><code>GET /v1/workspaces/{id}</code></p>
+        </div>
+      </li>
+      <li>
+        <span class="step-num">5</span>
+        <div>
+          <h2>Ask about one refund</h2>
+          <p>Record an answer you got from the provider yourself, or let this service ask
+            the provider it sends to.</p>
+          <p class="endpoint"><code>POST /v1/workspaces/{id}/refunds/{refund_id}/lookups</code></p>
+          <p class="endpoint"><code>POST /v1/workspaces/{id}/refunds/{refund_id}/ask</code></p>
         </div>
       </li>
     </ol>
@@ -155,10 +166,9 @@ X-Webhook-Signature-512: &lt;hex digest&gt;</code></pre>
   <section>
     <h2>What is still not implemented</h2>
     <p>
-      Real provider lookup. There is no route that asks a provider for a refund's
-      current state, and no provider credentials are held. The lookup you can try in
-      the demo is simulated and stays inside the demonstration, so the API never
-      answers from fixture truth.
+      A real payment provider. Sending and asking work against the pretend provider in
+      this repository, and a real one needs its own small class. No provider credentials
+      are held. The lookup in the scenarios is simulated and stays inside the demo.
     </p>
     <p class="note">
       Duplicate handling does not need a lookup. Repeated deliveries of the same

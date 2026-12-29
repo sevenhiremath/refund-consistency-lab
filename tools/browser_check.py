@@ -67,11 +67,11 @@ def main() -> int:
         # Overview and navigation
         page.goto(BASE + "/", wait_until="domcontentloaded")
         nav = page.locator("nav[aria-label=Primary] a")
-        check("three destinations", nav.count() == 3, str(nav.count()))
+        check("four destinations", nav.count() == 4, str(nav.count()))
         check(
             "nav labels",
-            [nav.nth(i).inner_text().strip() for i in range(3)]
-            == ["Overview", "Demo", "Integrate"],
+            [nav.nth(i).inner_text().strip() for i in range(4)]
+            == ["Overview", "Story", "Demo", "Integrate"],
         )
         check("overview heading is not empty", page.locator("h1").inner_text().strip() != "")
         page.screenshot(path=str(SHOTS / "overview.png"))

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Story &middot; Refund Consistency{% endblock %}
+{% block content %}
+<p class="eyebrow">Scene {{ shown | length }} of {{ total }}</p>
+<h1>Paying a refund once is harder than it looks.</h1>
+<p class="lede">Two apps live through the same bad day. The provider is pretend and no real money moves, but both apps really ran on this server to get these numbers.</p>
+
+{% for scene in shown %}
+<section class="scene" {% if loop.last %}id="now"{% endif %}>
+  <h2>{{ loop.index }}. {{ scene.title }}</h2>
+  <p>{{ scene.happened }}</p>
+  <div class="versus">
+    <div>
+      <h3>This app</h3>
+      <p class="big {{ 'over' if scene.left_account_paise > scene.owed_paise else '' }}">{{ scene.left_account_paise | paise }}</p>
+      <p class="small muted">left the account, for a refund of {{ scene.owed_paise | paise }}</p>
+      <p>{% for refund, status in scene.refunds %}<span class="tag"><code>{{ refund }}</code> <span class="chip {{ status }}">{{ status }}</span></span> {% endfor %}</p>
+      <p class="small muted">Counted as refunded: {{ scene.recorded_paise | paise }}</p>
+      {% if scene.paid_twice_paise %}<p class="small"><strong>To get back: {{ scene.paid_twice_paise | paise }}</strong></p>{% endif %}
+    </div>
+    <div>
+      <h3>A simple app</h3>
+      <p class="big {{ 'over' if scene.simple_left_account_paise > scene.owed_paise else '' }}">{{ scene.simple_left_account_paise | paise }}</p>
+      <p class="small muted">left the account, for a refund of {{ scene.owed_paise | paise }}</p>
+    </div>
+  </div>
+  <p>{{ scene.explained }}</p>
+</section>
+{% endfor %}
+
+<div class="actions story-next">
+  {% if shown | length < total %}
+  <a class="btn" href="/story?scene={{ shown | length + 1 }}#now">Next scene</a>
+  <a class="btn secondary" href="/story?scene={{ total }}">Show everything</a>
+  {% else %}
+  <a class="btn" href="/walkthrough">Try the notification scenarios</a>
+  <a class="btn secondary" href="/story">Start again</a>
+  {% endif %}
+</div>
+{% endblock %}
