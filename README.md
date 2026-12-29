@@ -37,17 +37,18 @@ retried, both can be paid. Then the app notices and says how much to get back.
 In Docker with PostgreSQL, 20 refunds were queued and the app container was killed after 5 had
 been paid. After a restart, each of the 20 had been paid exactly once.
 
-**Speed.** One laptop that was busy with other programs, no HTTP, `python tools/bench.py`. The
-exact times move around between runs, so compare the columns:
+**Speed.** One laptop with nothing heavy running, no HTTP, `python tools/bench.py`. Each cell
+shows two rounds:
 
 | | Before the rewrite, SQLite | Now, SQLite | Now, PostgreSQL |
 |---|---|---|---|
-| Recording one notice, first 250 | 24.2 ms | 33.8 ms | 37.0 ms |
-| Recording one notice, after 1,750 others | 68.6 ms | 21.9 ms | 36.1 ms |
-| Refund requests per second, 16 at a time on 200 payments | 149 | 143 | 267 |
+| Recording one notice, first 250 | 13.9 and 13.1 ms | 17.3 and 9.0 ms | 16.2 and 16.7 ms |
+| Recording one notice, after 1,750 others | 55.4 and 30.4 ms | 12.4 and 12.5 ms | 13.7 and 16.4 ms |
+| Refund requests per second, 16 at a time on 200 payments | 199 and 225 | 205 and 200 | 583 and 443 |
 
-Before, each notice took longer as the history grew. Now it does not. A second round gave the
-same pattern. Of 1,800 refund requests in each column, none was wrongly accepted or refused.
+Before, each notice took longer as the history grew. Now it does not. On PostgreSQL different
+payments do not wait for each other, so it handled at least twice as many refund requests per
+second as SQLite. In each column, none of the 3,600 requests was wrongly accepted or refused.
 
 **Tests.** 423 tests, run on both SQLite and PostgreSQL (2 are skipped on SQLite and 1 on
 PostgreSQL, because they are about the other one). In 46 checks one rule was broken on purpose
