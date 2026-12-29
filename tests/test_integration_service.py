@@ -11,6 +11,7 @@ from app.integration import IntegrationError, IntegrationService
 from app.lab_service import LabService
 from app.sim.fixture import load_fixture
 from app.sim.runner import Runner
+from app.sim.store import LabStore
 from app.store import Store
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
@@ -18,7 +19,8 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
 @pytest.fixture()
 def store(tmp_path):
-    instance = Store(tmp_path / "integration.db")
+    # The deployed app shares one LabStore between the demo and the service.
+    instance = LabStore(tmp_path / "integration.db")
     instance.initialize()
     return instance
 

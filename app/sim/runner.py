@@ -9,7 +9,7 @@ from app.config import VERSION, resolve_source_commit
 from app.domain.model import Delivery
 from app.sim.fixture import Fixture, FixtureError, parse_fixture
 from app.sim.provider import ProviderView
-from app.store import LookupRecord, StepOutcome, Store
+from app.sim.store import LabStore, LookupRecord, StepOutcome
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ class Runner:
     the processors can read them.
     """
 
-    def __init__(self, store: Store, commit: str | None = None) -> None:
+    def __init__(self, store: LabStore, commit: str | None = None) -> None:
         self.store = store
         self.commit = commit
 

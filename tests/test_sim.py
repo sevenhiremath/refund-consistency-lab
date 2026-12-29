@@ -8,14 +8,14 @@ import pytest
 from app.sim.cli import main
 from app.sim.fixture import FixtureError, load_fixture, parse_fixture
 from app.sim.runner import Runner
-from app.store import StepConflict, Store
+from app.sim.store import LabStore, StepConflict
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
 
 @pytest.fixture()
 def store(tmp_path):
-    instance = Store(tmp_path / "lab.db")
+    instance = LabStore(tmp_path / "lab.db")
     instance.initialize()
     return instance
 

@@ -20,7 +20,7 @@ from app.integration import IntegrationError, IntegrationService
 from app.integration_api import router as integration_router
 from app.lab_service import LabService
 from app.pages import router as pages_router
-from app.store import Store
+from app.sim.store import LabStore
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 
@@ -38,7 +38,7 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         try:
-            store = Store(resolved.db_path)
+            store = LabStore(resolved.db_path)
             store.initialize()
             application.state.lab = LabService(store, fixtures_dir, resolved.git_sha)
             application.state.integration = IntegrationService(store)

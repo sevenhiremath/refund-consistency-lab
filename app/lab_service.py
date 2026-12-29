@@ -6,7 +6,13 @@ from app.errors import LabError
 from app.guided import GUIDED_STEPS, label_for
 from app.sim.fixture import Fixture, load_fixture
 from app.sim.runner import Runner, RunReport
-from app.store import LookupRecord, LookupStale, StepConflict, StepOutcome, Store
+from app.sim.store import (
+    LabStore,
+    LookupRecord,
+    LookupStale,
+    StepConflict,
+    StepOutcome,
+)
 
 
 def default_fixtures_dir() -> Path:
@@ -24,7 +30,7 @@ class LabService:
     """
 
     def __init__(
-        self, store: Store, fixtures_dir: Path | None = None, commit: str | None = None
+        self, store: LabStore, fixtures_dir: Path | None = None, commit: str | None = None
     ) -> None:
         self.store = store
         self.runner = Runner(store, commit)

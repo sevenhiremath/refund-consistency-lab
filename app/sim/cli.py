@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.sim.fixture import load_fixture
 from app.sim.runner import Runner
-from app.store import Store
+from app.sim.store import LabStore
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
         db_path = Path(temporary.name) / "lab.db"
 
     try:
-        store = Store(db_path)
+        store = LabStore(db_path)
         store.initialize()
         runner = Runner(store)
         run_id = runner.start(fixture)
