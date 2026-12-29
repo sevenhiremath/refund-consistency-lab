@@ -112,10 +112,16 @@ class IntegrationService:
         return self._workspace(workspace_id)
 
     def register_refund(
-        self, workspace_id: str, refund_id: str, amount_paise: int
+        self,
+        workspace_id: str,
+        refund_id: str,
+        amount_paise: int,
+        retry_of: str | None = None,
     ) -> AdmissionResult:
         workspace = self._workspace(workspace_id)
-        intent = RefundIntent(refund_id, workspace.payment_id, amount_paise)
+        intent = RefundIntent(
+            refund_id, workspace.payment_id, amount_paise, retry_of=retry_of
+        )
         # The limit is enforced inside the admission transaction, not here.
         return self.store.admit(
             workspace_id, intent, max_refunds=MAX_REFUNDS_PER_WORKSPACE
@@ -137,11 +143,37 @@ class IntegrationService:
         This never registers a refund intent. A delivery for an unknown refund is
         stored as evidence and reported as unmatched, exactly like the demo.
         """
-        workspace = self._workspace(workspace_id)
         delivery = Delivery(
             attempt_id,
             Observation(event_id, refund_id, status, amount_paise),
         )
+        return self._record(workspace_id, delivery)
+
+    def submit_lookup(
+        self,
+        workspace_id: str,
+        lookup_id: str,
+        refund_id: str,
+        status: str,
+        amount_paise: int,
+    ) -> DeliveryOutcome:
+        """Record what the provider said when the caller asked about a refund.
+
+        Repeating a lookup id is a safe retry. Asking again needs a new id.
+        """
+        workspace = self._workspace(workspace_id)
+        if not self.store.refund_exists(workspace.workspace_id, refund_id):
+            raise IntegrationError(404, "unknown refund")
+        name = "lookup:" + lookup_id
+        delivery = Delivery(
+            name,
+            Observation(name, refund_id, status, amount_paise),
+            origin="lookup",
+        )
+        return self._record(workspace_id, delivery)
+
+    def _record(self, workspace_id: str, delivery: Delivery) -> DeliveryOutcome:
+        workspace = self._workspace(workspace_id)
         result: IngestResult = self.store.ingest(
             workspace_id, workspace.provider, delivery
         )
@@ -149,7 +181,7 @@ class IntegrationService:
         return DeliveryOutcome(
             outcome=result.outcome,
             recorded=result.recorded,
-            refund=self._refund_view(report, refund_id),
+            refund=self._refund_view(report, delivery.refund_id),
         )
 
     # -- reads -----------------------------------------------------------
@@ -227,6 +259,7 @@ class IntegrationService:
             "confirmed_paise": row.protected_confirmed_paise,
             "review_paise": row.protected_review_paise,
             "reasons": list(row.reasons),
+            "retry_of": row.retry_of,
         }
 
     def _refund_view(self, report: Any, refund_id: str) -> dict[str, Any] | None:

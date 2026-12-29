@@ -363,5 +363,22 @@ Chosen over accepting an origin field.
 Why: a caller could otherwise claim an observation came from a provider lookup, and
 the naive baseline skips lookups. Letting that be caller controlled would make the
 naive comparison meaningless.
-Cost: there is no way to submit a lookup observation, which is correct until a real
-provider adapter exists.
+Cost: there was no way to submit a lookup observation. Retries need one, so `/v1` now has
+a separate lookup route. The origin still comes from the route and never from the body.
+
+## A retry is a new refund that replaces a failed one
+
+Chosen over reopening the failed refund, and over releasing its money for any new refund.
+Why: the provider gives each try its own ID, and a late success for the first try must
+stay visible next to the second. One link, `retry_of`, keeps both histories and lets the
+retry reuse the reserved amount.
+Cost: the retry must be for the same amount. A failed refund that is never retried keeps
+its money reserved.
+
+## A retry needs a lookup that says failed
+
+Chosen over trusting the failed notification.
+Why: a wrong failure followed by a retry pays the customer twice, and we cannot take the
+money back. Asking first makes that less likely. It does not make it impossible, so a late
+success sends the whole chain to review.
+Cost: one extra call before a retry, and we trust the backend that reports the answer.

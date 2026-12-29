@@ -44,6 +44,7 @@ SCHEMA = (
         payment_id TEXT NOT NULL,
         amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
         currency TEXT NOT NULL,
+        retry_of TEXT,
         PRIMARY KEY (run_id, refund_id),
         FOREIGN KEY (run_id) REFERENCES runs (run_id),
         FOREIGN KEY (run_id, payment_id) REFERENCES payments (run_id, payment_id)
@@ -216,7 +217,20 @@ class Store:
                 conn.execute(
                     "ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'demo'"
                 )
-            conn.execute("PRAGMA user_version = 2")
+            columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(refund_intents)")
+            }
+            if "retry_of" not in columns:
+                conn.execute("ALTER TABLE refund_intents ADD COLUMN retry_of TEXT")
+            # The rules already refuse a second retry. The database refuses it too.
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_refund_intents_retry_of
+                    ON refund_intents (run_id, retry_of)
+                    WHERE retry_of IS NOT NULL
+                """
+            )
+            conn.execute("PRAGMA user_version = 3")
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -388,7 +402,10 @@ class Store:
 
             payment = Payment(refund.payment_id, row["captured_paise"], row["currency"])
             intents = self._intents(conn, run_id)
-            result = admit(payment, intents, refund)
+            # A retry is judged on the evidence as it stands under the write lock, so
+            # a late success cannot slip in between the check and the insert.
+            deliveries = self._deliveries(conn, run_id) if refund.retry_of else ()
+            result = admit(payment, intents, refund, deliveries)
 
             if result.accepted and result.reason == "accepted":
                 existing = len(
@@ -401,8 +418,8 @@ class Store:
                 conn.execute(
                     """
                     INSERT INTO refund_intents
-                        (run_id, refund_id, payment_id, amount_paise, currency)
-                    VALUES (?, ?, ?, ?, ?)
+                        (run_id, refund_id, payment_id, amount_paise, currency, retry_of)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     (
                         run_id,
@@ -410,6 +427,7 @@ class Store:
                         refund.payment_id,
                         refund.amount_paise,
                         refund.currency,
+                        refund.retry_of,
                     ),
                 )
                 # An admitted refund has a result from the moment it exists, so a
@@ -756,7 +774,7 @@ class Store:
     ) -> tuple[RefundIntent, ...]:
         rows = conn.execute(
             """
-            SELECT refund_id, payment_id, amount_paise, currency
+            SELECT refund_id, payment_id, amount_paise, currency, retry_of
             FROM refund_intents WHERE run_id = ? ORDER BY refund_id
             """,
             (run_id,),
@@ -767,6 +785,7 @@ class Store:
                 row["payment_id"],
                 row["amount_paise"],
                 row["currency"],
+                row["retry_of"],
             )
             for row in rows
         )

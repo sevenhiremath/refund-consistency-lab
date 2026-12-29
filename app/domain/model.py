@@ -42,6 +42,7 @@ class RefundIntent:
     payment_id: str
     amount_paise: int
     currency: str = CURRENCY
+    retry_of: str | None = None
 
     def __post_init__(self) -> None:
         if not self.refund_id:
@@ -120,6 +121,11 @@ class NaiveRefund:
     total_paise: int
 
 
+def reserved_paise(intents: Sequence[RefundIntent]) -> int:
+    """Money set aside for refunds. A retry reuses what its original set aside."""
+    return sum(intent.amount_paise for intent in intents if intent.retry_of is None)
+
+
 @dataclass(frozen=True)
 class AdmissionResult:
     accepted: bool
@@ -128,7 +134,7 @@ class AdmissionResult:
 
     @property
     def admitted_paise(self) -> int:
-        return sum(intent.amount_paise for intent in self.intents)
+        return reserved_paise(self.intents)
 
 
 @dataclass(frozen=True)
@@ -141,6 +147,7 @@ class RefundComparison:
     naive_status: str
     naive_total_paise: int
     reasons: tuple[str, ...] = ()
+    retry_of: str | None = None
 
 
 @dataclass(frozen=True)

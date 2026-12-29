@@ -49,7 +49,7 @@ def check(condition: bool, message: str) -> None:
 
 
 class LabClient:
-    """Minimal wrapper over the four /v1 routes."""
+    """Minimal wrapper over the /v1 routes."""
 
     def __init__(
         self,
@@ -83,7 +83,11 @@ class LabClient:
             except ValueError:
                 payload = {}
             if isinstance(payload, dict):
-                value = payload.get("error") or payload.get("detail")
+                value = (
+                    payload.get("error")
+                    or payload.get("detail")
+                    or payload.get("reason")
+                )
                 if isinstance(value, str):
                     detail = ": " + value
             raise ClientError(
@@ -91,7 +95,7 @@ class LabClient:
             )
         return response.json()
 
-    # -- the four routes -------------------------------------------------
+    # -- the routes ------------------------------------------------------
 
     def create_workspace(
         self, provider: str, payment_id: str, captured_paise: int
@@ -107,12 +111,29 @@ class LabClient:
         )
 
     def register_refund(
-        self, workspace_id: str, refund_id: str, amount_paise: int
+        self,
+        workspace_id: str,
+        refund_id: str,
+        amount_paise: int,
+        retry_of: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"refund_id": refund_id, "amount_paise": amount_paise}
+        if retry_of is not None:
+            body["retry_of"] = retry_of
+        return self._call("POST", "/v1/workspaces/%s/refunds" % workspace_id, body)
+
+    def submit_lookup(
+        self,
+        workspace_id: str,
+        lookup_id: str,
+        refund_id: str,
+        status: str,
+        amount_paise: int,
     ) -> dict[str, Any]:
         return self._call(
             "POST",
-            "/v1/workspaces/%s/refunds" % workspace_id,
-            {"refund_id": refund_id, "amount_paise": amount_paise},
+            "/v1/workspaces/%s/refunds/%s/lookups" % (workspace_id, refund_id),
+            {"lookup_id": lookup_id, "status": status, "amount_paise": amount_paise},
         )
 
     def submit_delivery(

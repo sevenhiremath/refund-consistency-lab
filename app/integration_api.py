@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.domain.money import MoneyError
-from app.integration import IntegrationError, IntegrationService
+from app.integration import DeliveryOutcome, IntegrationError, IntegrationService
 
 INTEGRATION_KEY_ENV = "INTEGRATION_API_KEY"
 
@@ -48,6 +48,15 @@ class RegisterRefundBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     refund_id: Identifier
+    amount_paise: Paise
+    retry_of: Identifier | None = None
+
+
+class SubmitLookupBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lookup_id: Identifier
+    status: DeliveryStatus
     amount_paise: Paise
 
 
@@ -133,7 +142,7 @@ def register_refund(
 
     try:
         result = service.register_refund(
-            workspace_id, body.refund_id, body.amount_paise
+            workspace_id, body.refund_id, body.amount_paise, body.retry_of
         )
     except MoneyError as exc:
         raise IntegrationError(422, str(exc)) from exc
@@ -145,6 +154,7 @@ def register_refund(
         "captured_paise": workspace.captured_paise,
         "accepted": result.accepted,
         "reason": result.reason,
+        "retry_of": body.retry_of,
     }
 
     if result.accepted and result.reason == "accepted":
@@ -153,9 +163,8 @@ def register_refund(
         return JSONResponse(payload, status_code=200)
     if result.reason == "over_refund":
         return JSONResponse(payload, status_code=422)
-    if result.reason in ("refund_id_conflict", "unknown_payment", "refund_limit_reached"):
-        return JSONResponse(payload, status_code=409)
-    return JSONResponse(payload, status_code=400)
+    # Every other refusal, including an unsafe retry, conflicts with what is recorded.
+    return JSONResponse(payload, status_code=409)
 
 
 @router.post("/workspaces/{workspace_id}/deliveries")
@@ -172,7 +181,24 @@ def submit_delivery(
         status=body.status,
         amount_paise=body.amount_paise,
     )
+    return _outcome_response(outcome)
 
+
+@router.post("/workspaces/{workspace_id}/refunds/{refund_id}/lookups")
+def submit_lookup(
+    workspace_id: str, refund_id: str, body: SubmitLookupBody, request: Request
+) -> JSONResponse:
+    outcome = _service(request).submit_lookup(
+        workspace_id=workspace_id,
+        lookup_id=body.lookup_id,
+        refund_id=refund_id,
+        status=body.status,
+        amount_paise=body.amount_paise,
+    )
+    return _outcome_response(outcome)
+
+
+def _outcome_response(outcome: DeliveryOutcome) -> JSONResponse:
     # The ingestion outcome and the refund's resulting status are separate facts.
     # A recorded delivery does not mean the refund succeeded.
     return JSONResponse(

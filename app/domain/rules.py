@@ -20,6 +20,7 @@ from app.domain.model import (
     RefundComparison,
     RefundIntent,
     RefundState,
+    reserved_paise,
 )
 from app.domain.naive import run_naive
 
@@ -27,12 +28,14 @@ REASON_TERMINAL_CONFLICT = "terminal_conflict"
 REASON_AMOUNT_MISMATCH = "amount_mismatch"
 REASON_CURRENCY_MISMATCH = "currency_mismatch"
 REASON_EVENT_IDENTITY_CONFLICT = "event_identity_conflict"
+REASON_ORIGINAL_UNSETTLED = "original_unsettled"
 
 
 def admit(
     payment: Payment,
     intents: Sequence[RefundIntent],
     candidate: RefundIntent,
+    deliveries: Sequence[Delivery] = (),
 ) -> AdmissionResult:
     """Admit a refund intent, or refuse it before the provider is ever asked.
 
@@ -40,8 +43,8 @@ def admit(
     time a success arrives the provider has already moved the money, so a check
     at credit time can only report an over-refund, never prevent one.
 
-    Reservations are never released during a run: a failed refund keeps consuming
-    capacity. That is deliberately conservative and documented in the README.
+    A failed refund keeps its money reserved. A retry takes over that reservation,
+    so it needs no new capacity, but it needs proof that the original failed.
     """
     if candidate.payment_id != payment.payment_id:
         return AdmissionResult(False, "unknown_payment", tuple(intents))
@@ -53,15 +56,92 @@ def admit(
             return AdmissionResult(True, "already_admitted", tuple(intents))
         return AdmissionResult(False, "refund_id_conflict", tuple(intents))
 
-    admitted = sum(
-        intent.amount_paise
-        for intent in intents
-        if intent.payment_id == payment.payment_id
-    )
-    if admitted + candidate.amount_paise > payment.captured_paise:
-        return AdmissionResult(False, "over_refund", tuple(intents))
+    if candidate.retry_of is not None:
+        refusal = _retry_refusal(payment, intents, candidate, deliveries)
+        if refusal is not None:
+            return AdmissionResult(False, refusal, tuple(intents))
+    else:
+        reserved = reserved_paise(
+            [i for i in intents if i.payment_id == payment.payment_id]
+        )
+        if reserved + candidate.amount_paise > payment.captured_paise:
+            return AdmissionResult(False, "over_refund", tuple(intents))
 
     return AdmissionResult(True, "accepted", tuple(intents) + (candidate,))
+
+
+def _retry_refusal(
+    payment: Payment,
+    intents: Sequence[RefundIntent],
+    retry: RefundIntent,
+    deliveries: Sequence[Delivery],
+) -> str | None:
+    """Why this retry is unsafe, or None when it is safe."""
+    original = next(
+        (
+            intent
+            for intent in intents
+            if intent.refund_id == retry.retry_of
+            and intent.payment_id == payment.payment_id
+        ),
+        None,
+    )
+    if original is None:
+        return "unknown_original"
+    if (retry.amount_paise, retry.currency) != (
+        original.amount_paise,
+        original.currency,
+    ):
+        return "retry_amount_mismatch"
+    if any(intent.retry_of == original.refund_id for intent in intents):
+        return "already_retried"
+
+    state = evaluate(payment, intents, deliveries).row(original.refund_id)
+    if state.protected_status != CANONICAL_FAILED:
+        return "original_not_failed"
+
+    # A failed notification alone is not enough: we must have asked, and the latest
+    # answer must be "failed". Order is safe to use here because these are our own
+    # questions, recorded in the order we asked them.
+    answers = [
+        delivery.observation.status
+        for delivery in deliveries
+        if delivery.origin == "lookup" and delivery.refund_id == original.refund_id
+    ]
+    if not answers or answers[-1] != STATUS_FAILED:
+        return "failure_not_confirmed"
+    return None
+
+
+def hold_unsafe_retries(
+    intents: Sequence[RefundIntent],
+    states: dict[str, RefundState],
+) -> dict[str, RefundState]:
+    """Send a retry to review when any refund before it is no longer failed.
+
+    If the original worked after all, the customer may have been paid twice. Neither
+    refund is counted until a person has looked.
+    """
+    by_id = {intent.refund_id: intent for intent in intents}
+    held = dict(states)
+    for intent in intents:
+        original = intent.retry_of
+        while original is not None:
+            if states[original].status != CANONICAL_FAILED:
+                held[intent.refund_id] = RefundState(
+                    refund_id=intent.refund_id,
+                    status=CANONICAL_REVIEW,
+                    confirmed_paise=0,
+                    review_paise=intent.amount_paise,
+                    reasons=tuple(
+                        sorted(
+                            {*states[intent.refund_id].reasons, REASON_ORIGINAL_UNSETTLED}
+                        )
+                    ),
+                )
+                break
+            original = by_id[original].retry_of
+    return held
 
 
 def _claims(observations: Iterable[Observation]) -> dict[str, set[tuple[str, str, int, str]]]:
@@ -213,13 +293,19 @@ def evaluate(
 
     naive = run_naive(scoped, deliveries)
 
+    states = hold_unsafe_retries(
+        scoped,
+        {
+            intent.refund_id: classify(
+                intent, observations.get(intent.refund_id, ()), run_conflicts
+            )
+            for intent in scoped
+        },
+    )
+
     rows = []
     for intent in scoped:
-        state = classify(
-            intent,
-            observations.get(intent.refund_id, ()),
-            run_conflicts,
-        )
+        state = states[intent.refund_id]
         naive_state = naive.get(
             intent.refund_id,
             NaiveRefund(intent.refund_id, STATUS_PENDING, 0),
@@ -234,6 +320,7 @@ def evaluate(
                 naive_status=naive_state.status,
                 naive_total_paise=naive_state.total_paise,
                 reasons=state.reasons,
+                retry_of=intent.retry_of,
             )
         )
 
@@ -260,7 +347,7 @@ def evaluate(
     return PaymentReport(
         payment_id=payment.payment_id,
         captured_paise=payment.captured_paise,
-        admitted_paise=sum(intent.amount_paise for intent in scoped),
+        admitted_paise=reserved_paise(scoped),
         protected_confirmed_paise=sum(row.protected_confirmed_paise for row in rows),
         protected_review_paise=sum(row.protected_review_paise for row in rows),
         naive_total_paise=sum(row.naive_total_paise for row in rows),

@@ -35,9 +35,8 @@ In practice:
 - `/v1` is the product. A trusted backend registers a payment and refunds,
   delivers normalized notifications, and reads protected status.
 - The twelve scenarios are the demo. They are fixtures and hold no customer data.
-- Provider lookup is **simulated and demo only**. The integration API has no lookup
-  route, because there is no real provider adapter yet. A lookup exists to supply
-  information a dropped notification never carried. Duplicates are handled without it.
+- This service never calls a provider. In the demo, lookups are simulated. In `/v1`, your
+  backend asks the provider and records the answer. Duplicates are handled without one.
 - The two surfaces cannot reach each other's data.
 
 ## Limitations
@@ -51,7 +50,7 @@ In practice:
 - Identity is scoped to one workspace and one provider. The same provider event in
   two workspaces is two independent observations; deduplication across workspaces is
   not promised.
-- Provider lookup, the simulated provider and the fixture scenarios are demo only.
+- The simulated provider and the fixture scenarios are demo only.
   Nothing here has been run against a real payment provider.
 - SQLite with one writer. Run to end holds the write lock for the whole schedule.
 - Stored runs do not survive a container replacement, and the free instance sleeps.
@@ -203,8 +202,27 @@ ingest records it with the outcome `unknown_refund`, adds a finding and creates 
 Over-refunds are prevented at admission, before the provider is asked. The
 sum of all admitted intents plus the new one must not exceed the captured amount, so
 a check at credit time can only report an over-refund, because the money has already
-moved. Reservations are never released during a run, so a
-failed refund keeps consuming capacity.
+moved. A failed refund keeps its money reserved, and only a retry can use it.
+
+### Retrying a failed refund
+
+A retry is a new refund with its own ID that names the refund it replaces in `retry_of`.
+It reuses the money the original set aside. It is accepted only when all of these hold:
+
+| Check | Refused with |
+|---|---|
+| the original exists on this payment | `unknown_original` |
+| the amount is the same | `retry_amount_mismatch` |
+| nothing has replaced the original yet | `already_retried` |
+| the original reads as `failed` | `original_not_failed` |
+| our latest lookup of the original also says `failed` | `failure_not_confirmed` |
+
+If the original turns out to have worked after all, every later retry goes to `review`
+with the reason `original_unsettled` and nothing is counted as confirmed. The money may
+have been sent twice, so a person has to look. This service detects that case. It cannot
+undo it.
+
+The words used here are defined in [GLOSSARY.md](GLOSSARY.md).
 
 The naive baseline (`app/domain/naive.py`) makes two ordinary mistakes: it adds
 the amount on every success notification, and it lets the most recent arrival decide
@@ -278,8 +296,8 @@ python -m app.sim fixtures/duplicate_success.json
 
 ## Reconciliation (demo only)
 
-This section describes the simulator. There is no lookup in the integration API; see
-[Integration API](#integration-api).
+This section describes the simulator. The integration API has its own lookup
+route, where your backend records the answer. See [Integration API](#integration-api).
 
 `runner.reconcile(run_id, refund_id, at_tick)` asks the simulated provider about one
 refund at a logical tick. The tick defaults to the run clock and cannot move backwards.
@@ -326,7 +344,8 @@ surface answers 404, and the public demonstration keeps working without one.
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/v1/workspaces` | create a workspace and its payment |
-| POST | `/v1/workspaces/{id}/refunds` | register a refund intent |
+| POST | `/v1/workspaces/{id}/refunds` | register a refund, or a retry with `retry_of` |
+| POST | `/v1/workspaces/{id}/refunds/{refund_id}/lookups` | record what the provider said when you asked |
 | POST | `/v1/workspaces/{id}/deliveries` | submit one normalized delivery |
 | GET | `/v1/workspaces/{id}` | protected status with evidence |
 
@@ -348,15 +367,16 @@ separately, because a recorded delivery does not mean the refund succeeded:
 
 Amounts are integer paise and must be sent as a JSON number. Strings, floats and
 booleans are rejected. Identifiers are bounded to 64 characters and unknown fields
-are refused. The delivery origin is fixed to a webhook on the server, so a caller
-cannot claim a provider lookup happened.
+are refused. The route decides the origin: `/deliveries` always records a webhook and
+`/lookups` always records a lookup, so a webhook cannot pass as a lookup.
 
 Registering the same refund twice is a safe retry and answers 200 with
 `already_admitted`. Changing the amount for an existing refund id is a 409 with
 `refund_id_conflict`.
 
-There is no lookup route. Provider lookup stays inside the demonstration until there
-is a real adapter, and the API never answers from fixture truth.
+This service does not call the provider. Your backend asks, then records the answer
+through `/lookups`, and the service trusts it. Use a new `lookup_id` each time you ask.
+Repeating one is a safe retry and records nothing.
 
 ### Example client
 
@@ -377,6 +397,9 @@ is never printed, never placed in a URL, and never echoed from an error. The cli
 walks one workspace through a captured payment of 100000 paise, a 30000 paise refund,
 the same success event delivered three times under three attempt ids, an identical
 retry, and a later pending event, printing the confirmed amount after each step.
+
+`examples/safe_retry.py` uses the same settings. It retries a failed refund, then shows
+what happens when the original turns out to have worked.
 
 `tests/test_integration_client.py` drives this exact flow through the real `/v1` routes
 in process, so the client logic is covered by the test suite. A run against a live
@@ -576,6 +599,7 @@ app/domain/model.py  payment, intent, observation, delivery, report types
 app/domain/rules.py  admission, evidence reducer, comparison
 app/domain/naive.py  the deliberately naive baseline
 app/store.py         SQLite schema, admission and atomic ingest
+app/sim/store.py     the same store plus demo scheduling and simulated lookups
 app/sim/fixture.py   fixture parsing and validation
 app/sim/provider.py  read-only provider view for lookups
 app/sim/runner.py    run creation, stepping, reconciliation, replay and report
