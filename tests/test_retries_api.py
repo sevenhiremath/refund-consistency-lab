@@ -21,9 +21,9 @@ KEY = "retry-test-key"
 
 
 @pytest.fixture()
-def http(tmp_path, monkeypatch):
+def http(database, monkeypatch):
     monkeypatch.setenv("INTEGRATION_API_KEY", KEY)
-    app = create_app(Settings(db_path=tmp_path / "retries.db", git_sha="tests"))
+    app = create_app(Settings(database=database, git_sha="tests"))
     with TestClient(app) as client:
         client.headers["Authorization"] = "Bearer " + KEY
         yield client
@@ -122,6 +122,6 @@ def test_an_older_database_keeps_its_refunds_and_gains_retries(tmp_path):
     store.initialize()
     store.initialize()
 
-    assert store.report("ws", "pay_1").admitted_paise == 100_000
+    assert store.result("ws", "pay_1").admitted_paise == 100_000
     retry = RefundIntent("R2", "pay_1", 100_000, retry_of="R1")
     assert store.admit("ws", retry).reason == "original_not_failed"

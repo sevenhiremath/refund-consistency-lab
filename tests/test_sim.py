@@ -14,8 +14,8 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
 
 @pytest.fixture()
-def store(tmp_path):
-    instance = LabStore(tmp_path / "lab.db")
+def store(database):
+    instance = LabStore(database)
     instance.initialize()
     return instance
 
@@ -213,16 +213,16 @@ def test_run_to_end_rolls_back_every_delivery_then_retry_applies_them_once(store
     runner = Runner(store)
     run_id = runner.start(load_fixture(FIXTURES / "duplicate_success.json"))
 
-    original = store._apply_projections
+    original = store._ingest
     calls = {"n": 0}
 
-    def fail_second(conn, inner_run_id):
+    def fail_second(*args):
         calls["n"] += 1
         if calls["n"] == 2:
             raise RuntimeError("injected failure on the second delivery")
-        return original(conn, inner_run_id)
+        return original(*args)
 
-    monkeypatch.setattr(store, "_apply_projections", fail_second)
+    monkeypatch.setattr(store, "_ingest", fail_second)
     with pytest.raises(RuntimeError):
         runner.run_to_end(run_id, 0)
 

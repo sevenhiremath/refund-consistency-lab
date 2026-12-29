@@ -17,14 +17,14 @@ from app.main import create_app  # noqa: E402
 KEY = "client-test-key"
 
 
-def build(tmp_path, monkeypatch, key=KEY):
+def build(database, monkeypatch, key=KEY):
     monkeypatch.setenv("INTEGRATION_API_KEY", key)
-    app = create_app(Settings(db_path=tmp_path / "client.db", git_sha="tests"))
+    app = create_app(Settings(database=database, git_sha="tests"))
     return TestClient(app)
 
 
-def test_example_flow_runs_against_the_real_api(tmp_path, monkeypatch, capsys):
-    with build(tmp_path, monkeypatch) as http:
+def test_example_flow_runs_against_the_real_api(database, monkeypatch, capsys):
+    with build(database, monkeypatch) as http:
         client = LabClient("http://testserver", KEY, http=http)
         run(client)
 
@@ -39,8 +39,8 @@ def test_example_flow_runs_against_the_real_api(tmp_path, monkeypatch, capsys):
     assert out.count("confirmed 30000") >= 3
 
 
-def test_the_key_is_never_printed(tmp_path, monkeypatch, capsys):
-    with build(tmp_path, monkeypatch) as http:
+def test_the_key_is_never_printed(database, monkeypatch, capsys):
+    with build(database, monkeypatch) as http:
         client = LabClient("http://testserver", KEY, http=http)
         run(client)
 
@@ -50,9 +50,9 @@ def test_the_key_is_never_printed(tmp_path, monkeypatch, capsys):
 
 
 def test_a_wrong_key_fails_with_a_clear_message_without_leaking_the_key(
-    tmp_path, monkeypatch
+    database, monkeypatch
 ):
-    with build(tmp_path, monkeypatch) as http:
+    with build(database, monkeypatch) as http:
         client = LabClient("http://testserver", "wrong-key", http=http)
         with pytest.raises(ClientError) as excinfo:
             client.status("ws_missing")
@@ -62,8 +62,8 @@ def test_a_wrong_key_fails_with_a_clear_message_without_leaking_the_key(
     assert "wrong-key" not in message
 
 
-def test_a_missing_workspace_fails_instead_of_retrying(tmp_path, monkeypatch):
-    with build(tmp_path, monkeypatch) as http:
+def test_a_missing_workspace_fails_instead_of_retrying(database, monkeypatch):
+    with build(database, monkeypatch) as http:
         client = LabClient("http://testserver", KEY, http=http)
         with pytest.raises(ClientError) as excinfo:
             client.status("ws_missing")

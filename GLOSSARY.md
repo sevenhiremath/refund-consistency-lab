@@ -28,6 +28,10 @@ _Avoid_: Message, update
 One arrival of an event. The same event can be delivered many times. The delivery ID is called `attempt_id` in the API.
 _Avoid_: Webhook
 
+**Evidence**:
+The different things said about a refund, each kept once. The rules decide from this, so repeats and arrival order never matter.
+_Avoid_: History, log
+
 **Lookup**:
 An answer we got by asking the provider about a refund, instead of waiting to be told.
 _Avoid_: Poll, sync

@@ -7,20 +7,21 @@ from pathlib import Path
 
 VERSION = "0.1.0"
 
-# Matches the plan's deployment shape: one writable directory, mounted where the
-# host provides one. Locally it resolves inside the checkout.
-DEFAULT_DB_PATH = Path(os.environ.get("LAB_DB_PATH", "var/lab.db"))
+DEFAULT_DB_PATH = "var/lab.db"
 
 
 @dataclass(frozen=True)
 class Settings:
-    db_path: Path
+    # A PostgreSQL URL, or the path of a SQLite file.
+    database: Path | str
     git_sha: str
 
     @classmethod
     def from_env(cls) -> "Settings":
+        """DATABASE_URL wins. Without it the app uses one SQLite file."""
+        url = os.environ.get("DATABASE_URL", "").strip()
         return cls(
-            db_path=Path(os.environ.get("LAB_DB_PATH", str(DEFAULT_DB_PATH))),
+            database=url or Path(os.environ.get("LAB_DB_PATH", DEFAULT_DB_PATH)),
             git_sha=resolve_source_commit(),
         )
 

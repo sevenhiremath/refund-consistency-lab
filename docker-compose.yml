@@ -1,0 +1,30 @@
+# The service with PostgreSQL, on this machine only.
+#   docker compose up --build
+# The password is for local use. Set your own values anywhere else.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: refunds
+      POSTGRES_PASSWORD: local-only
+    volumes:
+      - refund-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d refunds"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://postgres:local-only@db:5432/refunds
+      INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-local-demo-key}
+    ports:
+      - "127.0.0.1:7860:7860"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  refund-data:

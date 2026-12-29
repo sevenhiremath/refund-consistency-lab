@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Sequence
 
 from app.domain.model import (
     STATUS_PENDING,
     STATUS_SUCCEEDED,
     Delivery,
-    NaiveRefund,
     RefundIntent,
 )
+
+
+@dataclass(frozen=True)
+class NaiveRefund:
+    refund_id: str
+    status: str
+    total_paise: int
 
 
 def run_naive(

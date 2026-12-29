@@ -10,9 +10,9 @@ KEY = "test-integration-key"
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
+def client(database, monkeypatch):
     monkeypatch.setenv("INTEGRATION_API_KEY", KEY)
-    app = create_app(Settings(db_path=tmp_path / "api.db", git_sha="tests"))
+    app = create_app(Settings(database=database, git_sha="tests"))
     with TestClient(app) as test_client:
         yield test_client
 
@@ -412,9 +412,9 @@ def test_the_key_is_not_accepted_in_a_url(client):
     assert response.status_code == 401
 
 
-def test_no_configured_key_means_the_surface_is_absent(tmp_path, monkeypatch):
+def test_no_configured_key_means_the_surface_is_absent(database, monkeypatch):
     monkeypatch.delenv("INTEGRATION_API_KEY", raising=False)
-    app = create_app(Settings(db_path=tmp_path / "nokey.db", git_sha="tests"))
+    app = create_app(Settings(database=database, git_sha="tests"))
     with TestClient(app) as client:
         response = client.post(
             "/v1/workspaces",

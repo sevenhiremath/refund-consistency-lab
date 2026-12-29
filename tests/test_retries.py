@@ -8,7 +8,8 @@ import threading
 import pytest
 
 from app.domain.model import Delivery, Observation, Payment, RefundIntent
-from app.domain.rules import admit, evaluate
+from app.domain.rules import admit
+from app.sim.compare import compare
 from app.integration import IntegrationService
 from app.store import Store
 
@@ -100,7 +101,7 @@ def test_a_failed_retry_can_be_retried():
 
 
 def test_a_late_success_sends_both_refunds_to_review():
-    report = evaluate(
+    report = compare(
         PAYMENT,
         (R1, R2),
         (
@@ -132,7 +133,7 @@ def test_a_late_success_blocks_the_next_retry():
 
 def test_a_late_success_reaches_every_later_retry():
     r3 = RefundIntent("R3", "pay_A", 100_000, retry_of="R2")
-    report = evaluate(
+    report = compare(
         PAYMENT,
         (R1, R2, r3),
         (
@@ -160,7 +161,7 @@ def test_no_arrival_order_ever_counts_more_than_the_payment():
         for chosen in itertools.combinations(evidence, size):
             totals = set()
             for order in itertools.permutations(chosen):
-                report = evaluate(PAYMENT, (R1, R2), order)
+                report = compare(PAYMENT, (R1, R2), order)
                 assert report.protected_confirmed_paise <= PAYMENT.captured_paise
                 totals.add(
                     (report.protected_confirmed_paise, report.protected_review_paise)
@@ -172,8 +173,8 @@ def test_no_arrival_order_ever_counts_more_than_the_payment():
 
 
 @pytest.fixture()
-def service(tmp_path):
-    store = Store(tmp_path / "retries.db")
+def service(database):
+    store = Store(database)
     store.initialize()
     return IntegrationService(store)
 

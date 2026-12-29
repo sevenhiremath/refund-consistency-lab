@@ -16,9 +16,9 @@ KEY = "test-integration-key"
 
 
 @pytest.fixture()
-def app_client(tmp_path, monkeypatch):
+def app_client(database, monkeypatch):
     monkeypatch.setenv("INTEGRATION_API_KEY", KEY)
-    app = create_app(Settings(db_path=tmp_path / "hs.db", git_sha="tests"))
+    app = create_app(Settings(database=database, git_sha="tests"))
     with TestClient(app) as client:
         yield client
 

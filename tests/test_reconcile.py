@@ -15,8 +15,8 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
 
 @pytest.fixture()
-def store(tmp_path):
-    instance = LabStore(tmp_path / "lab.db")
+def store(database):
+    instance = LabStore(database)
     instance.initialize()
     return instance
 

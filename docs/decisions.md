@@ -38,6 +38,9 @@ the rest of the run.
 
 ## SQLite with WAL
 
+Changed later: see "PostgreSQL for the service, SQLite for the demo". This entry explains
+the first version.
+
 Chosen over Postgres.
 Why: no service to deploy and the uniqueness constraints and transactions are what
 carry the guarantees here. Two files are also easy to inspect.
@@ -95,7 +98,8 @@ marker plus a partial unique index makes at most one claim per event count. Dupl
 and conflicting payloads stay visible in the same place.
 Cost: the report replays every row rather than reading only accepted ones. That is
 deliberate. A conflicting claim has to be able to put two refunds under review and
-accepted-only rows cannot do that.
+accepted-only rows cannot do that. Changed later for the service: see "Evidence is kept
+once per kind".
 
 ## Both projections commit with the delivery
 
@@ -382,3 +386,21 @@ Why: a wrong failure followed by a retry pays the customer twice, and we cannot 
 money back. Asking first makes that less likely. It does not make it impossible, so a late
 success sends the whole chain to review.
 Cost: one extra call before a retry, and we trust the backend that reports the answer.
+
+## PostgreSQL for the service, SQLite for the demo
+
+Chosen over PostgreSQL everywhere.
+Why: SQLite lets one writer in at a time for the whole file, so one busy payment makes every
+other payment wait. PostgreSQL locks one workspace row instead. The public demo stays on
+SQLite because its free host has no database and the demo has no data worth keeping.
+Cost: two databases to support. The SQL is written once, the difference is in `app/db.py`,
+and the same test suite runs on both.
+
+## Evidence is kept once per kind
+
+Chosen over replaying every delivery each time a new one arrives.
+Why: replaying got slower as history grew. The rules only care about what was said, not how
+often, so a second event that repeats the first adds nothing. The full history is still in
+`deliveries`. The naive side of the demo needs it, because counting repeats is its bug.
+Cost: one more table that must agree with the history. `tests/test_evidence.py` builds random
+histories and checks that both give the same answer after every delivery.

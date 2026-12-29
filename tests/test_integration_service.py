@@ -18,9 +18,9 @@ FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
 
 @pytest.fixture()
-def store(tmp_path):
+def store(database):
     # The deployed app shares one LabStore between the demo and the service.
-    instance = LabStore(tmp_path / "integration.db")
+    instance = LabStore(database)
     instance.initialize()
     return instance
 
@@ -34,12 +34,9 @@ def workspace(service, captured=100_000):
     return service.create_workspace("psp_x", "pay_1", captured)
 
 
-def count_rows(db_path, table):
-    conn = sqlite3.connect(db_path)
-    try:
-        return conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
-    finally:
-        conn.close()
+def count_rows(store, table):
+    with store.db.read() as conn:
+        return conn.execute("SELECT COUNT(*) AS n FROM %s" % table).fetchone()["n"]
 
 
 # -- workspace -----------------------------------------------------------
@@ -80,9 +77,9 @@ def test_creation_failure_leaves_no_partial_workspace(store, service, monkeypatc
     with pytest.raises(RuntimeError):
         workspace(service)
 
-    assert count_rows(store.db_path, "runs") == 0
-    assert count_rows(store.db_path, "run_state") == 0
-    assert count_rows(store.db_path, "payments") == 0
+    assert count_rows(store, "runs") == 0
+    assert count_rows(store, "run_state") == 0
+    assert count_rows(store, "payments") == 0
 
 
 def test_existing_database_gets_the_additive_column(tmp_path):
@@ -218,7 +215,7 @@ def test_notification_never_creates_a_refund_intent(service, store):
     assert status.refunds == ()
     assert status.admitted_paise == 0
     assert [row["refund_id"] for row in status.unmatched] == ["R9"]
-    assert count_rows(store.db_path, "refund_intents") == 0
+    assert count_rows(store, "refund_intents") == 0
 
 
 def test_amount_mismatch_is_quarantined(service):

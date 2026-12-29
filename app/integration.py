@@ -177,7 +177,7 @@ class IntegrationService:
         result: IngestResult = self.store.ingest(
             workspace_id, workspace.provider, delivery
         )
-        report = self.store.report(workspace_id, workspace.payment_id)
+        report = self.store.result(workspace_id, workspace.payment_id)
         return DeliveryOutcome(
             outcome=result.outcome,
             recorded=result.recorded,
@@ -188,7 +188,7 @@ class IntegrationService:
 
     def status(self, workspace_id: str) -> WorkspaceStatus:
         workspace = self._workspace(workspace_id)
-        report = self.store.report(workspace_id, workspace.payment_id)
+        report = self.store.result(workspace_id, workspace.payment_id)
 
         refunds = [self._row_view(row) for row in report.rows]
 
@@ -219,8 +219,8 @@ class IntegrationService:
             captured_paise=report.captured_paise,
             admitted_paise=report.admitted_paise,
             currency=workspace.currency,
-            confirmed_paise=report.protected_confirmed_paise,
-            review_paise=report.protected_review_paise,
+            confirmed_paise=report.confirmed_paise,
+            review_paise=report.review_paise,
             refunds=tuple(refunds),
             findings=findings,
             unmatched=unmatched,
@@ -251,13 +251,12 @@ class IntegrationService:
         )
 
     def _row_view(self, row: Any) -> dict[str, Any]:
-        """Protected fields only. Naive results stay out of the integration view."""
         return {
             "refund_id": row.refund_id,
             "amount_paise": row.amount_paise,
-            "status": row.protected_status,
-            "confirmed_paise": row.protected_confirmed_paise,
-            "review_paise": row.protected_review_paise,
+            "status": row.status,
+            "confirmed_paise": row.confirmed_paise,
+            "review_paise": row.review_paise,
             "reasons": list(row.reasons),
             "retry_of": row.retry_of,
         }

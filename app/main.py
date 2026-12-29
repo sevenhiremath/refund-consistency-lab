@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -37,19 +36,22 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        store = None
         try:
-            store = LabStore(resolved.db_path)
+            store = LabStore(resolved.database)
             store.initialize()
             application.state.lab = LabService(store, fixtures_dir, resolved.git_sha)
             application.state.integration = IntegrationService(store)
             application.state.lab_error = None
-        except (sqlite3.Error, OSError, ValueError) as exc:
+        except (*db.ERRORS, OSError, ValueError) as exc:
             # /health still reports the database problem, and pages explain it,
             # instead of the process failing to start with no diagnosis.
             application.state.lab = None
             application.state.integration = None
             application.state.lab_error = "%s: %s" % (type(exc).__name__, exc)
         yield
+        if store is not None:
+            store.close()
 
     app = FastAPI(title="Refund Consistency Lab", version=VERSION, lifespan=lifespan)
     app.state.settings = resolved
@@ -59,10 +61,11 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
     app.state.templates = templates
 
     def health_payload() -> tuple[dict[str, Any], int]:
-        database = db.probe(resolved.db_path)
+        database = db.probe(resolved.database)
         if not database["writable"]:
             status = "error"
-        elif database["journal_mode"] != "wal":
+        elif database.get("journal_mode", "wal") != "wal":
+            # Only SQLite has a journal mode.
             status = "degraded"
         else:
             status = "ok"
@@ -110,6 +113,17 @@ def create_app(settings: Settings | None = None, fixtures_dir: Path | None = Non
             status_code=exc.status,
             headers=exc.headers or None,
         )
+
+    async def database_busy(request: Request, exc: Exception):
+        # Nothing was saved, so the caller can safely send the same request again.
+        return JSONResponse(
+            {"error": "the database is busy or unavailable, try again"},
+            status_code=503,
+            headers={"Retry-After": "1"},
+        )
+
+    for error in db.BUSY_ERRORS:
+        app.add_exception_handler(error, database_busy)
 
     app.include_router(pages_router)
     app.include_router(api_router)

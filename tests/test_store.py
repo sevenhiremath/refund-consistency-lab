@@ -1,20 +1,20 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
 
 import pytest
 
+from app import db
 from app.domain.model import Delivery, Observation, Payment, RefundIntent
-from app.store import Store
+from app.sim.store import LabStore as Store
 
 RUN = "run_1"
 PROVIDER = "psp_a"
 
 
 @pytest.fixture()
-def store(tmp_path):
-    instance = Store(tmp_path / "lab.db")
+def store(database):
+    instance = Store(database)
     instance.initialize()
     instance.create_run(RUN, PROVIDER)
     instance.add_payment(RUN, Payment("pay_A", 100_000))
@@ -34,25 +34,23 @@ def delivery(
     )
 
 
-def counts(db_path):
-    conn = sqlite3.connect(db_path)
-    try:
-        deliveries = conn.execute("SELECT COUNT(*) FROM deliveries").fetchone()[0]
-        states = conn.execute("SELECT COUNT(*) FROM refund_states").fetchone()[0]
-        return deliveries, states
-    finally:
-        conn.close()
+def one(store, sql, params=()):
+    with store.db.read() as conn:
+        return dict(conn.execute(sql, params).fetchone())
 
 
-def accepted_count(db_path, event_id):
-    conn = sqlite3.connect(db_path)
-    try:
-        return conn.execute(
-            "SELECT COUNT(*) FROM deliveries WHERE event_id = ? AND accepted = 1",
-            (event_id,),
-        ).fetchone()[0]
-    finally:
-        conn.close()
+def counts(store):
+    deliveries = one(store, "SELECT COUNT(*) AS n FROM deliveries")["n"]
+    states = one(store, "SELECT COUNT(*) AS n FROM refund_states")["n"]
+    return deliveries, states
+
+
+def accepted_count(store, event_id):
+    return one(
+        store,
+        "SELECT COUNT(*) AS n FROM deliveries WHERE event_id = ? AND accepted = 1",
+        (event_id,),
+    )["n"]
 
 
 def run_together(calls):
@@ -132,8 +130,8 @@ def test_duplicate_delivery_is_kept_and_counted_once(store):
 
     assert first.outcome == "accepted"
     assert second.outcome == "duplicate_event"
-    assert counts(store.db_path) == (2, 1)
-    assert accepted_count(store.db_path, "E8") == 1
+    assert counts(store) == (2, 1)
+    assert accepted_count(store, "E8") == 1
 
     state = store.refund_states(RUN)["R1"]
     assert state["status"] == "succeeded"
@@ -153,8 +151,8 @@ def test_two_concurrent_deliveries_of_one_event(store):
     )
 
     assert sorted(result.outcome for result in results) == ["accepted", "duplicate_event"]
-    assert accepted_count(store.db_path, "E8") == 1
-    assert counts(store.db_path)[0] == 2
+    assert accepted_count(store, "E8") == 1
+    assert counts(store)[0] == 2
     assert store.refund_states(RUN)["R1"]["confirmed_paise"] == 30_000
 
 
@@ -167,7 +165,7 @@ def test_repeating_a_coordinator_request_adds_no_delivery(store):
     assert first.recorded is True
     assert again.recorded is False
     assert again.outcome == "accepted"
-    assert counts(store.db_path)[0] == 1
+    assert counts(store)[0] == 1
     assert store.report(RUN, "pay_A").naive_total_paise == 30_000
 
 
@@ -179,8 +177,8 @@ def test_conflicting_payload_is_kept_and_forces_review(store):
 
     assert first.outcome == "accepted"
     assert second.outcome == "conflicting_payload"
-    assert counts(store.db_path)[0] == 2
-    assert accepted_count(store.db_path, "E8") == 1
+    assert counts(store)[0] == 2
+    assert accepted_count(store, "E8") == 1
 
     state = store.refund_states(RUN)["R1"]
     assert state["status"] == "review"
@@ -226,28 +224,19 @@ def test_unknown_refund_creates_a_finding_and_no_refund(store):
 def test_unique_index_rejects_two_accepted_claims(store):
     """The database refuses a second accepted claim even if code skips the check."""
     store.admit(RUN, RefundIntent("R1", "pay_A", 30_000))
-    conn = sqlite3.connect(store.db_path, isolation_level=None)
     insert = """
         INSERT INTO deliveries (
             run_id, provider, seq, attempt_id, event_id, refund_id,
             status, amount_paise, currency, accepted, conflict, outcome, received_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, 'E8', 'R1', 'succeeded', 30000, 'INR', 1, 0, 'accepted', 't')
     """
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute(
-            insert,
-            (RUN, PROVIDER, 1, "x1", "E8", "R1", "succeeded", 30_000, "INR", 1, 0, "accepted", "t"),
-        )
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                insert,
-                (RUN, PROVIDER, 2, "x2", "E8", "R1", "succeeded", 30_000, "INR", 1, 0, "accepted", "t"),
-            )
-    finally:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        conn.close()
+    with pytest.raises(db.ERRORS):
+        with store.db.write(RUN) as conn:
+            conn.execute(insert, (RUN, PROVIDER, 1, "x1"))
+            conn.execute(insert, (RUN, PROVIDER, 2, "x2"))
+
+    # The first insert was undone together with the second.
+    assert counts(store)[0] == 0
 
 
 def test_provider_mismatch_is_refused(store):
@@ -270,7 +259,7 @@ def test_failure_between_delivery_and_projection_rolls_back(store, monkeypatch):
 
     # No delivery survived and the refund is still pending. The one state row comes
     # from admission, not from the failed ingest.
-    assert counts(store.db_path) == (0, 1)
+    assert counts(store) == (0, 1)
     pending = store.refund_states(RUN)["R1"]
     assert pending["status"] == "pending"
     assert pending["confirmed_paise"] == 0
@@ -279,7 +268,7 @@ def test_failure_between_delivery_and_projection_rolls_back(store, monkeypatch):
     result = store.ingest(RUN, PROVIDER, delivery("a1", "E8", "R1", "succeeded"))
 
     assert result.recorded is True
-    assert counts(store.db_path) == (1, 1)
+    assert counts(store) == (1, 1)
     state = store.refund_states(RUN)["R1"]
     assert state["status"] == "succeeded"
     assert state["confirmed_paise"] == 30_000
@@ -290,7 +279,7 @@ def test_saved_state_survives_a_reopened_database(store):
     store.admit(RUN, RefundIntent("R1", "pay_A", 30_000))
     store.ingest(RUN, PROVIDER, delivery("a1", "E8", "R1", "succeeded"))
 
-    reopened = Store(store.db_path)
+    reopened = Store(store.target)
 
     state = reopened.refund_states(RUN)["R1"]
     assert state["status"] == "succeeded"
@@ -337,15 +326,11 @@ def test_attempt_id_reused_with_different_content_is_quarantined(store, changed)
     assert reused.recorded is True
 
     # The original row is untouched and the conflicting claim is not a delivery.
-    assert counts(store.db_path)[0] == 1
-    conn = sqlite3.connect(store.db_path)
-    try:
-        row = conn.execute(
-            "SELECT event_id, refund_id, status, amount_paise, currency FROM deliveries"
-        ).fetchone()
-    finally:
-        conn.close()
-    assert row == ("E8", "R1", "succeeded", 30_000, "INR")
+    assert counts(store)[0] == 1
+    row = one(
+        store, "SELECT event_id, refund_id, status, amount_paise, currency FROM deliveries"
+    )
+    assert tuple(row.values()) == ("E8", "R1", "succeeded", 30_000, "INR")
 
     # No total moved, and the attempted payload is retained as evidence.
     report = store.report(RUN, "pay_A")
@@ -366,7 +351,7 @@ def test_identical_retry_stays_harmless(store):
 
     assert again.recorded is False
     assert again.outcome == first.outcome
-    assert counts(store.db_path)[0] == 1
+    assert counts(store)[0] == 1
     assert store.findings(RUN) == ()
     assert store.report(RUN, "pay_A").naive_total_paise == 30_000
 
@@ -376,7 +361,7 @@ def test_attempt_conflict_evidence_survives_reopening(store):
     store.ingest(RUN, PROVIDER, delivery("a1", "E8", "R1", "succeeded"))
     store.ingest(RUN, PROVIDER, delivery("a1", "E99", "R1", "failed", 35_000))
 
-    reopened = Store(store.db_path)
+    reopened = Store(store.target)
 
     findings = reopened.findings(RUN)
     assert len(findings) == 1
@@ -384,7 +369,7 @@ def test_attempt_conflict_evidence_survives_reopening(store):
     detail = findings[0]["detail"]
     assert "E99" in detail and "failed" in detail and "35000" in detail
     assert "E8" in detail and "succeeded" in detail
-    assert counts(store.db_path)[0] == 1
+    assert counts(store)[0] == 1
     assert reopened.refund_states(RUN)["R1"]["status"] == "succeeded"
 
 
@@ -411,7 +396,7 @@ def test_repeated_attempt_conflicts_keep_each_claim(store):
     assert "E2" not in by_event["E3"]["detail"]
 
     # The original delivery is untouched and no conflicting claim got in.
-    assert counts(store.db_path)[0] == 1
+    assert counts(store)[0] == 1
     assert store.refund_states(RUN)["R1"]["status"] == "succeeded"
     assert store.refund_states(RUN)["R1"]["confirmed_paise"] == 30_000
     assert store.report(RUN, "pay_A").naive_total_paise == 30_000
@@ -426,7 +411,7 @@ def test_repeating_an_identical_conflict_is_idempotent(store):
 
     assert first.outcome == second.outcome == "attempt_conflict"
     assert len(store.findings(RUN)) == 1
-    assert counts(store.db_path)[0] == 1
+    assert counts(store)[0] == 1
 
 
 def test_repeated_attempt_conflicts_survive_reopening(store):
@@ -435,9 +420,9 @@ def test_repeated_attempt_conflicts_survive_reopening(store):
     store.ingest(RUN, PROVIDER, delivery("a1", "E2", "R1", "failed", 31_000))
     store.ingest(RUN, PROVIDER, delivery("a1", "E3", "R1", "pending", 32_000))
 
-    reopened = Store(store.db_path)
+    reopened = Store(store.target)
 
     keys = [row["finding_key"] for row in reopened.findings(RUN)]
     assert len(keys) == 2
     assert len(set(keys)) == 2
-    assert counts(store.db_path)[0] == 1
+    assert counts(store)[0] == 1

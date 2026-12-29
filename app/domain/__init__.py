@@ -11,13 +11,12 @@ from app.domain.model import (
     Delivery,
     Observation,
     Payment,
-    PaymentReport,
-    RefundComparison,
+    PaymentResult,
     RefundIntent,
+    RefundResult,
     RefundState,
 )
-from app.domain.naive import run_naive
-from app.domain.rules import admit, classify, evaluate
+from app.domain.rules import admit, classify, settle
 
 __all__ = [
     "CURRENCY",
@@ -35,12 +34,11 @@ __all__ = [
     "Delivery",
     "Observation",
     "Payment",
-    "PaymentReport",
-    "RefundComparison",
+    "PaymentResult",
     "RefundIntent",
+    "RefundResult",
     "RefundState",
-    "run_naive",
     "admit",
     "classify",
-    "evaluate",
+    "settle",
 ]

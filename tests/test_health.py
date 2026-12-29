@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import pytest
 
-def test_health_reports_ready_database(client, db_path):
+
+@pytest.mark.sqlite_only
+def test_health_reports_ready_database(client, database):
     response = client.get("/health")
 
     assert response.status_code == 200
@@ -11,7 +14,7 @@ def test_health_reports_ready_database(client, db_path):
     assert body["git_sha"] == "tests-sha"
     assert body["database"]["journal_mode"] == "wal"
     assert body["database"]["writable"] is True
-    assert db_path.exists()
+    assert database.exists()
 
 
 def test_health_reports_degraded_when_wal_is_unavailable(client, monkeypatch):
@@ -41,7 +44,7 @@ def test_health_fails_when_database_cannot_be_opened(client, tmp_path):
 
     blocker = tmp_path / "not-a-directory"
     blocker.write_text("occupied", encoding="utf-8")
-    app = create_app(Settings(db_path=blocker / "lab.db", git_sha="tests-sha"))
+    app = create_app(Settings(database=blocker / "lab.db", git_sha="tests-sha"))
 
     with TestClient(app) as broken_client:
         response = broken_client.get("/health")

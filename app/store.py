@@ -1,22 +1,20 @@
 from __future__ import annotations
 
 import hashlib
-import sqlite3
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Any
 
-from app.db import connect
+from app.db import open_database
 from app.domain.model import (
     Delivery,
     Observation,
     Payment,
-    PaymentReport,
+    PaymentResult,
     RefundIntent,
 )
-from app.domain.rules import AdmissionResult, admit, evaluate
+from app.domain.rules import AdmissionResult, admit, settle
 
 SCHEMA = (
     """
@@ -31,7 +29,7 @@ SCHEMA = (
     CREATE TABLE IF NOT EXISTS payments (
         run_id TEXT NOT NULL,
         payment_id TEXT NOT NULL,
-        captured_paise INTEGER NOT NULL CHECK (captured_paise > 0),
+        captured_paise BIGINT NOT NULL CHECK (captured_paise > 0),
         currency TEXT NOT NULL,
         PRIMARY KEY (run_id, payment_id),
         FOREIGN KEY (run_id) REFERENCES runs (run_id)
@@ -42,7 +40,7 @@ SCHEMA = (
         run_id TEXT NOT NULL,
         refund_id TEXT NOT NULL,
         payment_id TEXT NOT NULL,
-        amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+        amount_paise BIGINT NOT NULL CHECK (amount_paise > 0),
         currency TEXT NOT NULL,
         retry_of TEXT,
         PRIMARY KEY (run_id, refund_id),
@@ -55,12 +53,12 @@ SCHEMA = (
     CREATE TABLE IF NOT EXISTS deliveries (
         run_id TEXT NOT NULL,
         provider TEXT NOT NULL,
-        seq INTEGER NOT NULL,
+        seq BIGINT NOT NULL,
         attempt_id TEXT NOT NULL,
         event_id TEXT NOT NULL,
         refund_id TEXT NOT NULL,
         status TEXT NOT NULL CHECK (status IN ('pending', 'succeeded', 'failed')),
-        amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+        amount_paise BIGINT NOT NULL CHECK (amount_paise > 0),
         currency TEXT NOT NULL,
         source TEXT NOT NULL DEFAULT 'webhook' CHECK (source IN ('webhook', 'lookup')),
         accepted INTEGER NOT NULL CHECK (accepted IN (0, 1)),
@@ -96,21 +94,25 @@ SCHEMA = (
         run_id TEXT NOT NULL,
         refund_id TEXT NOT NULL,
         status TEXT NOT NULL,
-        confirmed_paise INTEGER NOT NULL,
-        review_paise INTEGER NOT NULL,
+        confirmed_paise BIGINT NOT NULL,
+        review_paise BIGINT NOT NULL,
         reasons TEXT NOT NULL,
         PRIMARY KEY (run_id, refund_id),
         FOREIGN KEY (run_id, refund_id) REFERENCES refund_intents (run_id, refund_id)
     )
     """,
+    # The smallest set of claims that still gives the right answer. The deliveries
+    # table keeps everything; this one stays small however often a message repeats.
     """
-    CREATE TABLE IF NOT EXISTS naive_states (
+    CREATE TABLE IF NOT EXISTS evidence (
         run_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
         refund_id TEXT NOT NULL,
         status TEXT NOT NULL,
-        total_paise INTEGER NOT NULL,
-        PRIMARY KEY (run_id, refund_id),
-        FOREIGN KEY (run_id, refund_id) REFERENCES refund_intents (run_id, refund_id)
+        amount_paise BIGINT NOT NULL,
+        currency TEXT NOT NULL,
+        PRIMARY KEY (run_id, refund_id, status, amount_paise, currency, event_id),
+        FOREIGN KEY (run_id) REFERENCES runs (run_id)
     )
     """,
     # Scheduler bookkeeping. The cursor advances in the same transaction as the
@@ -118,9 +120,9 @@ SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS run_state (
         run_id TEXT PRIMARY KEY,
-        cursor INTEGER NOT NULL DEFAULT 0,
-        tick INTEGER NOT NULL DEFAULT 0,
-        action_seq INTEGER NOT NULL DEFAULT 0,
+        cursor BIGINT NOT NULL DEFAULT 0,
+        tick BIGINT NOT NULL DEFAULT 0,
+        action_seq BIGINT NOT NULL DEFAULT 0,
         fixture_name TEXT NOT NULL DEFAULT '',
         fixture_sha TEXT NOT NULL DEFAULT '',
         fixture_text TEXT NOT NULL DEFAULT '',
@@ -132,10 +134,10 @@ SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS run_actions (
         run_id TEXT NOT NULL,
-        seq INTEGER NOT NULL,
+        seq BIGINT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN ('delivery', 'lookup')),
-        tick INTEGER NOT NULL,
-        cursor INTEGER,
+        tick BIGINT NOT NULL,
+        cursor BIGINT,
         subject TEXT NOT NULL,
         event_id TEXT,
         outcome TEXT NOT NULL,
@@ -155,14 +157,6 @@ UPSERT_REFUND_STATE = """
         reasons = excluded.reasons
 """
 
-UPSERT_NAIVE_STATE = """
-    INSERT INTO naive_states (run_id, refund_id, status, total_paise)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT (run_id, refund_id) DO UPDATE SET
-        status = excluded.status,
-        total_paise = excluded.total_paise
-"""
-
 
 @dataclass(frozen=True)
 class IngestResult:
@@ -176,72 +170,37 @@ def _now() -> str:
 
 
 class Store:
-    """File-backed SQLite store for one or more lab runs.
+    """Saves deliveries, evidence and results for every workspace.
 
-    Every method opens its own connection, so concurrent callers cannot share a
-    transaction or a cursor. Writes go through BEGIN IMMEDIATE: the write lock is
-    taken before the first read, which is what makes check-then-insert safe here.
+    Every write takes the workspace lock before its first read. That is what makes
+    "check, then insert" safe when two requests arrive together.
     """
 
-    def __init__(self, db_path: Path | str) -> None:
-        self.db_path = Path(db_path)
-
-    def _connect(self) -> sqlite3.Connection:
-        return connect(self.db_path)
-
-    @contextmanager
-    def _write(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            yield conn
-            conn.execute("COMMIT")
-        except BaseException:
-            try:
-                conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            raise
-        finally:
-            conn.close()
+    def __init__(self, target: Path | str) -> None:
+        self.target = target
+        self.db = open_database(target)
 
     def initialize(self) -> None:
-        conn = self._connect()
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            for statement in SCHEMA:
-                conn.execute(statement)
-            columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
-            if "kind" not in columns:
-                # Additive only: existing rows become demo runs and keep working.
-                conn.execute(
-                    "ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'demo'"
-                )
-            columns = {
-                row["name"] for row in conn.execute("PRAGMA table_info(refund_intents)")
-            }
-            if "retry_of" not in columns:
-                conn.execute("ALTER TABLE refund_intents ADD COLUMN retry_of TEXT")
-            # The rules already refuse a second retry. The database refuses it too.
-            conn.execute(
+        self.db.initialize(SCHEMA)
+        # After the upgrade, because an older table has no retry_of column. The rules
+        # already refuse a second retry. The database refuses it too.
+        self.db.initialize(
+            (
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS ux_refund_intents_retry_of
                     ON refund_intents (run_id, retry_of)
                     WHERE retry_of IS NOT NULL
-                """
+                """,
             )
-            conn.execute("PRAGMA user_version = 3")
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-        finally:
-            conn.close()
+        )
+
+    def close(self) -> None:
+        self.db.close()
 
     # -- setup -----------------------------------------------------------
 
     def _insert_run(
-        self, conn: sqlite3.Connection, run_id: str, provider: str, kind: str
+        self, conn: Any, run_id: str, provider: str, kind: str
     ) -> None:
         conn.execute(
             """
@@ -251,7 +210,7 @@ class Store:
             (run_id, provider, _now(), kind),
         )
 
-    def _insert_run_state(self, conn: sqlite3.Connection, run_id: str, **fixture) -> None:
+    def _insert_run_state(self, conn: Any, run_id: str, **fixture) -> None:
         conn.execute(
             """
             INSERT INTO run_state
@@ -267,7 +226,7 @@ class Store:
         )
 
     def _insert_payment(
-        self, conn: sqlite3.Connection, run_id: str, payment: Payment
+        self, conn: Any, run_id: str, payment: Payment
     ) -> None:
         conn.execute(
             """
@@ -287,7 +246,7 @@ class Store:
         fixture_text: str = "",
         kind: str = "demo",
     ) -> None:
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             self._insert_run(conn, run_id, provider, kind)
             self._insert_run_state(
                 conn,
@@ -298,7 +257,7 @@ class Store:
             )
 
     def add_payment(self, run_id: str, payment: Payment) -> None:
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             self._insert_payment(conn, run_id, payment)
 
     def create_workspace(
@@ -310,20 +269,17 @@ class Store:
         a demo that only ever adds fixture data. An integration workspace must never
         exist without its payment, so both rows commit together or neither does.
         """
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             self._insert_run(conn, run_id, provider, "integration")
             self._insert_run_state(conn, run_id)
             self._insert_payment(conn, run_id, payment)
 
     def run_info(self, run_id: str) -> dict:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             row = conn.execute(
                 "SELECT run_id, provider, kind FROM runs WHERE run_id = ?",
                 (run_id,),
             ).fetchone()
-        finally:
-            conn.close()
         if row is None:
             raise ValueError("unknown run %r" % (run_id,))
         return dict(row)
@@ -333,18 +289,14 @@ class Store:
 
     def event_delivery_count(self, run_id: str, event_id: str) -> int:
         """How many deliveries of one provider event have been recorded."""
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             return conn.execute(
-                "SELECT COUNT(*) FROM deliveries WHERE run_id = ? AND event_id = ?",
+                "SELECT COUNT(*) AS n FROM deliveries WHERE run_id = ? AND event_id = ?",
                 (run_id, event_id),
-            ).fetchone()[0]
-        finally:
-            conn.close()
+            ).fetchone()["n"]
 
     def refund_exists(self, run_id: str, refund_id: str) -> bool:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             return (
                 conn.execute(
                     "SELECT 1 FROM refund_intents WHERE run_id = ? AND refund_id = ?",
@@ -352,12 +304,9 @@ class Store:
                 ).fetchone()
                 is not None
             )
-        finally:
-            conn.close()
 
     def run_payments(self, run_id: str) -> tuple[Payment, ...]:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             rows = conn.execute(
                 """
                 SELECT payment_id, captured_paise, currency
@@ -369,8 +318,6 @@ class Store:
                 Payment(row["payment_id"], row["captured_paise"], row["currency"])
                 for row in rows
             )
-        finally:
-            conn.close()
 
     # -- admission -------------------------------------------------------
 
@@ -392,7 +339,7 @@ class Store:
         identical retry is still admitted, because the domain returns
         ``already_admitted`` before the count is considered.
         """
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             row = conn.execute(
                 "SELECT captured_paise, currency FROM payments WHERE run_id = ? AND payment_id = ?",
                 (run_id, refund.payment_id),
@@ -444,12 +391,12 @@ class Store:
         Either the delivery row, its findings and both projections commit, or none
         of them do and the caller can retry with the same identities.
         """
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             return self._ingest(conn, run_id, provider, delivery)
 
     def _ingest(
         self,
-        conn: sqlite3.Connection,
+        conn: Any,
         run_id: str,
         provider: str,
         delivery: Delivery,
@@ -598,6 +545,21 @@ class Store:
             ),
         )
 
+        if accepted:
+            self._keep_evidence(conn, run_id, observation, refund_known)
+        elif conflict:
+            # The event contradicts itself, so both of its claims now matter, even if
+            # the first one was left out earlier as nothing new.
+            first = Observation(
+                observation.event_id,
+                accepted_row["refund_id"],
+                accepted_row["status"],
+                accepted_row["amount_paise"],
+                accepted_row["currency"],
+            )
+            self._insert_evidence(conn, run_id, first)
+            self._insert_evidence(conn, run_id, observation)
+
         if not refund_known:
             self._add_finding(
                 conn,
@@ -619,12 +581,55 @@ class Store:
                 detail="one event id carried different claims",
             )
 
-        self._apply_projections(conn, run_id)
+        if accepted or conflict:
+            # A plain repeat adds no evidence, so the results cannot change.
+            self._apply_projections(conn, run_id)
         return IngestResult(observation.event_id, outcome, recorded=True)
+
+    def _keep_evidence(
+        self, conn: Any, run_id: str, claim: Observation, refund_known: bool
+    ) -> None:
+        """Keep a claim only if it says something new about its refund.
+
+        The rules look at which things were said, not how often. Ten different events
+        that all say "R1 succeeded with 300" give the same answer as one, so one is
+        kept. This is what stops a long history from slowing every new delivery down.
+        """
+        if refund_known:
+            seen = conn.execute(
+                """
+                SELECT 1 FROM evidence
+                WHERE run_id = ? AND refund_id = ? AND status = ?
+                    AND amount_paise = ? AND currency = ?
+                LIMIT 1
+                """,
+                (run_id, claim.refund_id, claim.status, claim.amount_paise, claim.currency),
+            ).fetchone()
+            if seen is not None:
+                return
+        self._insert_evidence(conn, run_id, claim)
+
+    def _insert_evidence(self, conn: Any, run_id: str, claim: Observation) -> None:
+        conn.execute(
+            """
+            INSERT INTO evidence
+                (run_id, event_id, refund_id, status, amount_paise, currency)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            (
+                run_id,
+                claim.event_id,
+                claim.refund_id,
+                claim.status,
+                claim.amount_paise,
+                claim.currency,
+            ),
+        )
 
     def _add_finding(
         self,
-        conn: sqlite3.Connection,
+        conn: Any,
         run_id: str,
         key: str,
         kind: str,
@@ -645,98 +650,69 @@ class Store:
             (run_id, key, kind, refund_id, event_id, detail, _now()),
         )
 
-    def _apply_projections(self, conn: sqlite3.Connection, run_id: str) -> None:
-        """Recompute persisted results from stored evidence inside the caller's txn."""
-        payments = self._payments(conn, run_id)
-        intents = self._intents(conn, run_id)
-        deliveries = self._deliveries(conn, run_id)
-
-        for payment in payments:
-            report = evaluate(payment, intents, deliveries)
-            for row in report.rows:
-                conn.execute(
-                    UPSERT_REFUND_STATE,
-                    (
-                        run_id,
-                        row.refund_id,
-                        row.protected_status,
-                        row.protected_confirmed_paise,
-                        row.protected_review_paise,
-                        ",".join(row.reasons),
-                    ),
+    def _apply_projections(self, conn: Any, run_id: str) -> None:
+        """Save the results that changed, inside the caller's transaction."""
+        stored = {
+            row["refund_id"]: (
+                row["status"],
+                row["confirmed_paise"],
+                row["review_paise"],
+                row["reasons"],
+            )
+            for row in conn.execute(
+                "SELECT * FROM refund_states WHERE run_id = ?", (run_id,)
+            ).fetchall()
+        }
+        for payment in self._payments(conn, run_id):
+            for row in self._settle(conn, run_id, payment).rows:
+                values = (
+                    row.status,
+                    row.confirmed_paise,
+                    row.review_paise,
+                    ",".join(row.reasons),
                 )
-                conn.execute(
-                    UPSERT_NAIVE_STATE,
-                    (
-                        run_id,
-                        row.refund_id,
-                        row.naive_status,
-                        row.naive_total_paise,
-                    ),
-                )
+                if stored.get(row.refund_id) != values:
+                    conn.execute(UPSERT_REFUND_STATE, (run_id, row.refund_id, *values))
 
     def run_state(self, run_id: str) -> dict:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             row = conn.execute(
                 "SELECT * FROM run_state WHERE run_id = ?", (run_id,)
             ).fetchone()
             if row is None:
                 raise ValueError("unknown run %r" % (run_id,))
             return dict(row)
-        finally:
-            conn.close()
 
     # -- reads -----------------------------------------------------------
 
-    def report(self, run_id: str, payment_id: str) -> PaymentReport:
-        conn = self._connect()
-        try:
-            return self._report(conn, run_id, payment_id)
-        finally:
-            conn.close()
+    def result(self, run_id: str, payment_id: str) -> PaymentResult:
+        with self.db.read() as conn:
+            return self._settle(conn, run_id, self._payment(conn, run_id, payment_id))
 
-    def _report(
-        self, conn: sqlite3.Connection, run_id: str, payment_id: str
-    ) -> PaymentReport:
-        row = conn.execute(
-            """
-            SELECT captured_paise, currency FROM payments
-            WHERE run_id = ? AND payment_id = ?
-            """,
-            (run_id, payment_id),
-        ).fetchone()
-        if row is None:
-            raise ValueError("unknown payment %r" % (payment_id,))
-        payment = Payment(payment_id, row["captured_paise"], row["currency"])
-        return evaluate(payment, self._intents(conn, run_id), self._deliveries(conn, run_id))
+    def _settle(self, conn: Any, run_id: str, payment: Payment) -> PaymentResult:
+        return settle(
+            payment, self._intents(conn, run_id), self._evidence(conn, run_id)
+        )
 
     def refund_states(self, run_id: str) -> dict[str, dict]:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             rows = conn.execute(
                 "SELECT * FROM refund_states WHERE run_id = ? ORDER BY refund_id",
                 (run_id,),
             ).fetchall()
             return {row["refund_id"]: dict(row) for row in rows}
-        finally:
-            conn.close()
 
     def finding_keys(self, run_id: str) -> tuple[str, ...]:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             rows = conn.execute(
                 "SELECT finding_key FROM findings WHERE run_id = ? ORDER BY finding_key",
                 (run_id,),
             ).fetchall()
             return tuple(row["finding_key"] for row in rows)
-        finally:
-            conn.close()
 
     def findings(self, run_id: str) -> tuple[dict, ...]:
         """Full finding rows, including the retained evidence in detail."""
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             rows = conn.execute(
                 """
                 SELECT finding_key, kind, refund_id, event_id, detail, created_at
@@ -745,21 +721,16 @@ class Store:
                 (run_id,),
             ).fetchall()
             return tuple(dict(row) for row in rows)
-        finally:
-            conn.close()
 
     def refund_count(self, run_id: str) -> int:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             return conn.execute(
                 "SELECT COUNT(*) AS n FROM refund_intents WHERE run_id = ?", (run_id,)
             ).fetchone()["n"]
-        finally:
-            conn.close()
 
     # -- row mapping -----------------------------------------------------
 
-    def _payments(self, conn: sqlite3.Connection, run_id: str) -> tuple[Payment, ...]:
+    def _payments(self, conn: Any, run_id: str) -> tuple[Payment, ...]:
         rows = conn.execute(
             "SELECT payment_id, captured_paise, currency FROM payments WHERE run_id = ?",
             (run_id,),
@@ -769,8 +740,33 @@ class Store:
             for row in rows
         )
 
+    def _payment(self, conn: Any, run_id: str, payment_id: str) -> Payment:
+        for payment in self._payments(conn, run_id):
+            if payment.payment_id == payment_id:
+                return payment
+        raise ValueError("unknown payment %r" % (payment_id,))
+
+    def _evidence(self, conn: Any, run_id: str) -> tuple[Observation, ...]:
+        rows = conn.execute(
+            """
+            SELECT event_id, refund_id, status, amount_paise, currency
+            FROM evidence WHERE run_id = ?
+            """,
+            (run_id,),
+        ).fetchall()
+        return tuple(
+            Observation(
+                row["event_id"],
+                row["refund_id"],
+                row["status"],
+                row["amount_paise"],
+                row["currency"],
+            )
+            for row in rows
+        )
+
     def _intents(
-        self, conn: sqlite3.Connection, run_id: str
+        self, conn: Any, run_id: str
     ) -> tuple[RefundIntent, ...]:
         rows = conn.execute(
             """
@@ -791,7 +787,7 @@ class Store:
         )
 
     def _deliveries(
-        self, conn: sqlite3.Connection, run_id: str
+        self, conn: Any, run_id: str
     ) -> tuple[Delivery, ...]:
         rows = conn.execute(
             """

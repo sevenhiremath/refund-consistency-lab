@@ -13,16 +13,14 @@ from app.domain.model import (
     STATUS_SUCCEEDED,
     AdmissionResult,
     Delivery,
-    NaiveRefund,
     Observation,
     Payment,
-    PaymentReport,
-    RefundComparison,
+    PaymentResult,
     RefundIntent,
+    RefundResult,
     RefundState,
     reserved_paise,
 )
-from app.domain.naive import run_naive
 
 REASON_TERMINAL_CONFLICT = "terminal_conflict"
 REASON_AMOUNT_MISMATCH = "amount_mismatch"
@@ -96,8 +94,8 @@ def _retry_refusal(
     if any(intent.retry_of == original.refund_id for intent in intents):
         return "already_retried"
 
-    state = evaluate(payment, intents, deliveries).row(original.refund_id)
-    if state.protected_status != CANONICAL_FAILED:
+    evidence = [delivery.observation for delivery in deliveries]
+    if settle(payment, intents, evidence).row(original.refund_id).status != CANONICAL_FAILED:
         return "original_not_failed"
 
     # A failed notification alone is not enough: we must have asked, and the latest
@@ -261,12 +259,15 @@ def classify(
     )
 
 
-def evaluate(
+def settle(
     payment: Payment,
     intents: Sequence[RefundIntent],
-    deliveries: Sequence[Delivery],
-) -> PaymentReport:
-    """Run both processors over the same deliveries and return one report."""
+    observations: Sequence[Observation],
+) -> PaymentResult:
+    """Decide every refund of one payment from the evidence for it.
+
+    Repeated evidence changes nothing, so a caller may leave repeats out.
+    """
     scoped = tuple(
         sorted(
             (intent for intent in intents if intent.payment_id == payment.payment_id),
@@ -275,82 +276,57 @@ def evaluate(
     )
     scoped_ids = {intent.refund_id for intent in scoped}
 
-    observations: dict[str, list[Observation]] = defaultdict(list)
-    all_observations: list[Observation] = []
-    for delivery in deliveries:
-        observations[delivery.refund_id].append(delivery.observation)
-        all_observations.append(delivery.observation)
+    evidence: dict[str, list[Observation]] = defaultdict(list)
+    unmatched: set[Observation] = set()
+    for observation in observations:
+        if observation.refund_id in scoped_ids:
+            evidence[observation.refund_id].append(observation)
+        else:
+            # Evidence for a refund nobody admitted is shown, but moves no total.
+            unmatched.add(observation)
 
-    # Event identity is a run-level property: the same id used for two refunds is
-    # invisible from inside either refund, so it is computed once here. Evidence for
-    # unadmitted refunds is excluded so it cannot move a valid total.
-    admitted_observations = [
-        observation
-        for observation in all_observations
-        if observation.refund_id in scoped_ids
-    ]
-    run_conflicts = conflicted_event_ids(admitted_observations)
-
-    naive = run_naive(scoped, deliveries)
-
+    # One event id used for two refunds cannot be seen from inside either refund, so
+    # it is checked once here, across every admitted refund.
+    conflicts = conflicted_event_ids(
+        observation for claims in evidence.values() for observation in claims
+    )
     states = hold_unsafe_retries(
         scoped,
         {
-            intent.refund_id: classify(
-                intent, observations.get(intent.refund_id, ()), run_conflicts
-            )
+            intent.refund_id: classify(intent, evidence[intent.refund_id], conflicts)
             for intent in scoped
         },
     )
 
-    rows = []
-    for intent in scoped:
-        state = states[intent.refund_id]
-        naive_state = naive.get(
-            intent.refund_id,
-            NaiveRefund(intent.refund_id, STATUS_PENDING, 0),
+    rows = tuple(
+        RefundResult(
+            refund_id=intent.refund_id,
+            amount_paise=intent.amount_paise,
+            status=states[intent.refund_id].status,
+            confirmed_paise=states[intent.refund_id].confirmed_paise,
+            review_paise=states[intent.refund_id].review_paise,
+            reasons=states[intent.refund_id].reasons,
+            retry_of=intent.retry_of,
         )
-        rows.append(
-            RefundComparison(
-                refund_id=intent.refund_id,
-                amount_paise=intent.amount_paise,
-                protected_status=state.status,
-                protected_confirmed_paise=state.confirmed_paise,
-                protected_review_paise=state.review_paise,
-                naive_status=naive_state.status,
-                naive_total_paise=naive_state.total_paise,
-                reasons=state.reasons,
-                retry_of=intent.retry_of,
-            )
-        )
-
-    # Evidence for refunds that were never admitted is kept, not dropped. It must
-    # not move any total; surfacing it is the report's job.
-    unmatched: list[Observation] = []
-    seen: set[tuple[str, str, str, int, str]] = set()
-    for observation in all_observations:
-        if observation.refund_id in scoped_ids:
-            continue
-        key = (
-            observation.event_id,
-            observation.refund_id,
-            observation.status,
-            observation.amount_paise,
-            observation.currency,
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        unmatched.append(observation)
-    unmatched.sort(key=lambda observation: (observation.refund_id, observation.event_id))
-
-    return PaymentReport(
+        for intent in scoped
+    )
+    return PaymentResult(
         payment_id=payment.payment_id,
         captured_paise=payment.captured_paise,
         admitted_paise=reserved_paise(scoped),
-        protected_confirmed_paise=sum(row.protected_confirmed_paise for row in rows),
-        protected_review_paise=sum(row.protected_review_paise for row in rows),
-        naive_total_paise=sum(row.naive_total_paise for row in rows),
-        rows=tuple(rows),
-        unmatched=tuple(unmatched),
+        confirmed_paise=sum(row.confirmed_paise for row in rows),
+        review_paise=sum(row.review_paise for row in rows),
+        rows=rows,
+        unmatched=tuple(
+            sorted(
+                unmatched,
+                key=lambda item: (
+                    item.refund_id,
+                    item.event_id,
+                    item.status,
+                    item.amount_paise,
+                    item.currency,
+                ),
+            )
+        ),
     )

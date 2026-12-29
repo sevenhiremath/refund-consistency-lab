@@ -6,11 +6,11 @@ and the real write path live in ``app.store`` and know nothing about ticks or cu
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
 
 from app.domain.model import Delivery, Observation
+from app.sim.compare import PaymentReport, compare
 from app.store import Store
 
 
@@ -49,6 +49,15 @@ class LookupRecord:
 class LabStore(Store):
     """The real store plus a schedule. Used by the demo only."""
 
+    def report(self, run_id: str, payment_id: str) -> PaymentReport:
+        """Both versions side by side. Reads the full history, unlike ``result``."""
+        with self.db.read() as conn:
+            return compare(
+                self._payment(conn, run_id, payment_id),
+                self._intents(conn, run_id),
+                self._deliveries(conn, run_id),
+            )
+
     # -- scheduled steps ------------------------------------------------
 
     def apply_step(
@@ -64,7 +73,7 @@ class LabStore(Store):
         nothing. The cursor and the delivery it consumed commit together, so a
         failure leaves the schedule where it was.
         """
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             cursor = self._cursor(conn, run_id)
             if expected_cursor > cursor:
                 raise StepConflict(
@@ -115,7 +124,7 @@ class LabStore(Store):
         schedule: Sequence[tuple[int, Delivery]],
     ) -> int:
         """Apply every remaining delivery in one transaction. Returns the cursor."""
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             cursor = self._cursor(conn, run_id)
             if expected_cursor > cursor:
                 raise StepConflict(
@@ -129,7 +138,7 @@ class LabStore(Store):
                 cursor += 1
             return cursor
 
-    def _cursor(self, conn: sqlite3.Connection, run_id: str) -> int:
+    def _cursor(self, conn: Any, run_id: str) -> int:
         row = conn.execute(
             "SELECT cursor FROM run_state WHERE run_id = ?", (run_id,)
         ).fetchone()
@@ -139,7 +148,7 @@ class LabStore(Store):
 
     def _apply_one(
         self,
-        conn: sqlite3.Connection,
+        conn: Any,
         run_id: str,
         provider: str,
         index: int,
@@ -178,7 +187,7 @@ class LabStore(Store):
 
     def _add_action(
         self,
-        conn: sqlite3.Connection,
+        conn: Any,
         run_id: str,
         *,
         kind: str,
@@ -226,7 +235,7 @@ class LabStore(Store):
         used to leave an action whose tick was behind the run, which broke replay.
         A stale result is rejected before anything is written.
         """
-        with self._write() as conn:
+        with self.db.write(run_id) as conn:
             state = conn.execute(
                 "SELECT tick, cursor FROM run_state WHERE run_id = ?", (run_id,)
             ).fetchone()
@@ -302,8 +311,7 @@ class LabStore(Store):
             return LookupRecord(refund_id, tick, outcome, True, observation)
 
     def steps(self, run_id: str) -> tuple[dict, ...]:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             rows = conn.execute(
                 """
                 SELECT cursor, tick, subject AS attempt_id, event_id, outcome
@@ -314,12 +322,9 @@ class LabStore(Store):
                 (run_id,),
             ).fetchall()
             return tuple(dict(row) for row in rows)
-        finally:
-            conn.close()
 
     def actions(self, run_id: str) -> tuple[dict, ...]:
-        conn = self._connect()
-        try:
+        with self.db.read() as conn:
             rows = conn.execute(
                 """
                 SELECT seq, kind, tick, cursor, subject, event_id, outcome
@@ -330,5 +335,3 @@ class LabStore(Store):
                 (run_id,),
             ).fetchall()
             return tuple(dict(row) for row in rows)
-        finally:
-            conn.close()

@@ -5,7 +5,7 @@ from itertools import permutations
 import pytest
 
 from app.domain.model import Delivery, Observation, Payment, RefundIntent
-from app.domain.rules import evaluate
+from app.sim.compare import compare
 
 # \u20b91,000 payment. R1 is \u20b9300, R2 is \u20b9200. All amounts are paise.
 PAYMENT = Payment("pay_A", 100_000)
@@ -40,7 +40,7 @@ def test_healthy_control_agrees():
         delivery("a2", "E8", "R1", "succeeded"),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert report.row("R1").protected_status == "succeeded"
     assert report.row("R1").protected_confirmed_paise == 30_000
@@ -62,7 +62,7 @@ def test_three_deliveries_of_one_event_count_once():
         delivery("a3", "E7", "R1", "succeeded"),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert report.row("R1").protected_status == "succeeded"
     assert report.row("R1").protected_confirmed_paise == 30_000
@@ -77,7 +77,7 @@ def test_two_event_ids_claiming_the_same_success_count_once():
         delivery("a2", "E9", "R1", "succeeded"),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert report.row("R1").protected_confirmed_paise == 30_000
     assert report.row("R1").naive_total_paise == 60_000
@@ -101,7 +101,7 @@ def test_pending_never_overrides_success(order, expected_naive_status, expected_
         for index, status in enumerate(order)
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert report.row("R1").protected_status == "succeeded"
     assert report.row("R1").protected_confirmed_paise == 30_000
@@ -127,7 +127,7 @@ def test_success_and_failure_stay_under_review_in_both_orders(order, expected_na
         for index, status in enumerate(order)
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     row = report.row("R1")
     assert row.protected_status == "review"
@@ -149,7 +149,7 @@ def test_success_and_failure_stay_under_review_in_both_orders(order, expected_na
 def test_amount_larger_than_the_intent_is_quarantined():
     deliveries = [delivery("a1", "E7", "R1", "succeeded", amount_paise=35_000)]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     row = report.row("R1")
     assert row.protected_status == "review"
@@ -163,7 +163,7 @@ def test_amount_larger_than_the_intent_is_quarantined():
 def test_amount_smaller_than_the_intent_is_quarantined():
     deliveries = [delivery("a1", "E7", "R1", "succeeded", amount_paise=25_000)]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     row = report.row("R1")
     assert row.protected_status == "review"
@@ -174,7 +174,7 @@ def test_amount_smaller_than_the_intent_is_quarantined():
 def test_foreign_currency_is_quarantined():
     deliveries = [delivery("a1", "E7", "R1", "succeeded", currency="EUR")]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     row = report.row("R1")
     assert row.protected_status == "review"
@@ -188,7 +188,7 @@ def test_one_event_id_with_two_different_payloads_is_an_identity_conflict():
         delivery("a2", "E7", "R1", "failed"),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     row = report.row("R1")
     assert row.protected_status == "review"
@@ -204,7 +204,7 @@ def test_one_event_id_used_for_two_refunds_is_an_identity_conflict():
         delivery("a2", "E7", "R2", "succeeded", amount_paise=20_000),
     ]
 
-    report = evaluate(PAYMENT, [R1, R2], deliveries)
+    report = compare(PAYMENT, [R1, R2], deliveries)
 
     assert report.row("R1").protected_status == "review"
     assert report.row("R2").protected_status == "review"
@@ -228,7 +228,7 @@ def test_partial_refunds_stay_separate_and_a_duplicate_only_doubles_naive():
         delivery("a3", "E10", "R2", "succeeded", amount_paise=20_000),
     ]
 
-    report = evaluate(PAYMENT, [R1, R2], deliveries)
+    report = compare(PAYMENT, [R1, R2], deliveries)
 
     assert report.row("R1").protected_confirmed_paise == 30_000
     assert report.row("R2").protected_confirmed_paise == 20_000
@@ -243,7 +243,7 @@ def test_partial_refunds_stay_separate_and_a_duplicate_only_doubles_naive():
 def test_a_refund_that_failed_contributes_nothing_to_either_side():
     deliveries = [delivery("a1", "E7", "R1", "failed")]
 
-    report = evaluate(PAYMENT, [R1, R2], deliveries)
+    report = compare(PAYMENT, [R1, R2], deliveries)
 
     assert report.row("R1").protected_status == "failed"
     assert report.row("R1").protected_confirmed_paise == 0
@@ -266,7 +266,7 @@ def test_pending_and_success_are_order_independent():
             for index, status in enumerate(order)
         ]
 
-        report = evaluate(PAYMENT, [R1], deliveries)
+        report = compare(PAYMENT, [R1], deliveries)
 
         assert report.row("R1").protected_status == "succeeded", order
         assert report.row("R1").protected_confirmed_paise == 30_000, order
@@ -282,7 +282,7 @@ def test_three_way_conflict_is_review_in_all_six_orders():
             for index, status in enumerate(order)
         ]
 
-        report = evaluate(PAYMENT, [R1], deliveries)
+        report = compare(PAYMENT, [R1], deliveries)
         row = report.row("R1")
 
         assert row.protected_status == "review", order
@@ -305,7 +305,7 @@ def test_protected_total_is_invariant_under_every_arrival_order():
 
     seen = set()
     for order in permutations(base):
-        report = evaluate(PAYMENT, [R1, R2], order)
+        report = compare(PAYMENT, [R1, R2], order)
         seen.add(
             (
                 report.protected_confirmed_paise,
@@ -333,7 +333,7 @@ def test_unknown_refund_evidence_is_visible_but_changes_no_totals():
         delivery("a2", "E99", "R9", "succeeded", amount_paise=99_000),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert [row.refund_id for row in report.rows] == ["R1"]
     assert report.protected_confirmed_paise == 30_000
@@ -351,7 +351,7 @@ def test_unknown_refund_cannot_change_a_valid_refund():
         delivery("a2", "E7", "R9", "succeeded", amount_paise=99_000),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert report.row("R1").protected_status == "succeeded"
     assert report.row("R1").protected_confirmed_paise == 30_000
@@ -366,7 +366,7 @@ def test_duplicate_attempt_ids_are_not_merged_by_the_reducer():
         delivery("a1", "E7", "R1", "succeeded"),
     ]
 
-    report = evaluate(PAYMENT, [R1], deliveries)
+    report = compare(PAYMENT, [R1], deliveries)
 
     assert report.row("R1").protected_confirmed_paise == 30_000
     assert report.row("R1").naive_total_paise == 60_000

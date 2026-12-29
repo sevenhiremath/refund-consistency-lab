@@ -114,13 +114,6 @@ class RefundState:
     reasons: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class NaiveRefund:
-    refund_id: str
-    status: str
-    total_paise: int
-
-
 def reserved_paise(intents: Sequence[RefundIntent]) -> int:
     """Money set aside for refunds. A retry reuses what its original set aside."""
     return sum(intent.amount_paise for intent in intents if intent.retry_of is None)
@@ -138,30 +131,31 @@ class AdmissionResult:
 
 
 @dataclass(frozen=True)
-class RefundComparison:
+class RefundResult:
+    """What we can say about one refund, and why."""
+
     refund_id: str
     amount_paise: int
-    protected_status: str
-    protected_confirmed_paise: int
-    protected_review_paise: int
-    naive_status: str
-    naive_total_paise: int
+    status: str
+    confirmed_paise: int
+    review_paise: int
     reasons: tuple[str, ...] = ()
     retry_of: str | None = None
 
 
 @dataclass(frozen=True)
-class PaymentReport:
+class PaymentResult:
+    """What we can say about one payment and all its refunds."""
+
     payment_id: str
     captured_paise: int
     admitted_paise: int
-    protected_confirmed_paise: int
-    protected_review_paise: int
-    naive_total_paise: int
-    rows: tuple[RefundComparison, ...]
+    confirmed_paise: int
+    review_paise: int
+    rows: tuple[RefundResult, ...]
     unmatched: tuple[Observation, ...] = ()
 
-    def row(self, refund_id: str) -> RefundComparison:
+    def row(self, refund_id: str) -> RefundResult:
         for row in self.rows:
             if row.refund_id == refund_id:
                 return row
