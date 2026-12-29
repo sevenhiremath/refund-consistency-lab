@@ -1,6 +1,0 @@
-node_modules/
-public/media/*
-!public/media/.gitkeep
-out/
-.bundle/
-*.log
