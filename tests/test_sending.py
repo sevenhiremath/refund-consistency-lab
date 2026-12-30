@@ -30,7 +30,8 @@ class World:
     """One payment, a fake provider and a clock we can move."""
 
     def __init__(self, database, provider=None):
-        self.now = time.time() + 1
+        # Well ahead, so a refund queued during a slow setup is already due.
+        self.now = time.time() + 60
         self.store = Store(database)
         self.store.initialize()
         self.fake = provider or FakeProvider()
@@ -368,6 +369,31 @@ def test_the_http_client_tells_unknown_apart_from_no_answer(fake_server):
         HttpProvider(url + "/wrong").look_up("ws:R1")
     with pytest.raises(NoAnswer):
         HttpProvider("http://127.0.0.1:1").look_up("ws:R1")
+
+
+def test_done_always_comes_with_the_answer(world, monkeypatch):
+    world.request()
+    paid = []
+
+    def then_the_answer_arrives(read):
+        def wrapped(*args):
+            seen = read(*args)
+            if not paid:
+                paid.append(True)
+                assert world.sender().send_next().outcome == "saved"
+            return seen
+
+        return wrapped
+
+    # The answer lands right after the first of the two reads, whichever that is.
+    for name in ("result", "send_states"):
+        monkeypatch.setattr(world.store, name, then_the_answer_arrives(getattr(world.store, name)))
+
+    during = world.refund()
+    assert paid
+    assert (during["status"], during["send"]) != ("pending", "done")
+    after = world.refund()
+    assert (after["status"], after["send"]) == ("succeeded", "done")
 
 
 def test_the_running_server_sends_a_refund_by_itself(database, fake_server, monkeypatch):

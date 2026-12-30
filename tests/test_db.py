@@ -136,6 +136,8 @@ def test_a_server_that_starts_while_another_is_busy_waits_its_turn(database, mon
     monkeypatch.setattr(db, "WAIT_SECONDS", 1)
     first, second = db.open_database(database), Store(database)
     with first.write() as conn:
+        # Other test runs on this PostgreSQL may hold the same lock for a moment.
+        conn.execute("SET LOCAL lock_timeout = '60s'")
         conn.execute("SELECT pg_advisory_xact_lock(4711)")
         start = threading.Thread(target=second.initialize)
         start.start()

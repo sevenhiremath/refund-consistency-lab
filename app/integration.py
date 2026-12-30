@@ -228,9 +228,11 @@ class IntegrationService:
 
     def status(self, workspace_id: str) -> WorkspaceStatus:
         workspace = self._workspace(workspace_id)
+        # Sends first. The answer and "done" are saved together, so a refund that is
+        # "done" here always has its answer in the report read after it.
+        sends = self.store.send_states(workspace_id)
         report = self.store.result(workspace_id, workspace.payment_id)
 
-        sends = self.store.send_states(workspace_id)
         # "send" is None when the caller sends the refund itself.
         refunds = [
             {**self._row_view(row), "send": sends.get(row.refund_id)} for row in report.rows

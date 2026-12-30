@@ -134,12 +134,13 @@ def _case(service: IntegrationService, workspace_id: str, refund_id: str) -> dic
     except IntegrationError as exc:
         raise LabError(404, "there is no such refund") from exc
     store = service.store
+    # Sends first, for the same reason as in IntegrationService.status.
+    send = store.send_states(workspace_id).get(refund_id)
     result = store.result(workspace_id, workspace.payment_id)
     rows = {row.refund_id: row for row in result.rows}
     if refund_id not in rows:
         raise LabError(404, "there is no such refund")
     row = rows[refund_id]
-    send = store.send_states(workspace_id).get(refund_id)
     waiting = row.status == "review" or (send == "stuck" and row.status == "pending")
     related = [
         other for other in result.rows
