@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.demo import open_store
 from app.domain.model import Decision, Observation, Payment, RefundIntent
 from app.domain.rules import settle
 from app.integration import IntegrationService
@@ -396,9 +397,11 @@ def test_a_bad_setup_lets_nobody_in(web, opened, monkeypatch, bad):
     assert "a-long-password" not in answer.text
 
 
-def test_demo_runs_stay_out_of_the_queue_and_the_page(web):
-    run = web.post("/runs", data={"scenario": "conflict_success_first"}, follow_redirects=False)
-    run_id = run.headers["location"].split("/")[2].split("?")[0]
-    web.post("/runs/%s/run" % run_id, data={"expected_cursor": "0"})
+def test_demo_stores_stay_out_of_the_queue_and_the_page(web):
+    store = web.app.state.desk.store
+    shop = open_store(store)
+    waiting = store.refunds(shop)[0]
+    assert waiting["status"] == "review"
     assert "Nothing is waiting" in web.get("/reviews", auth=ASHA).text
-    assert web.get("/reviews/%s/R1" % run_id, auth=ASHA).status_code == 404
+    page = web.get("/reviews/%s/%s" % (waiting["run_id"], waiting["refund_id"]), auth=ASHA)
+    assert page.status_code == 404

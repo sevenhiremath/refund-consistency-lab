@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}HISAAB. Refunds, paid once.{% endblock %}
+{% block head %}<meta name="description" content="HISAAB sends refunds for small online stores. When something looks wrong, it stops and asks you.">{% endblock %}
+{% macro open(style, long=true) %}
+{% if real %}<a class="btn {{ style }}" href="/desk">Open your desk</a>{% else %}<form method="post" action="/demo"><button class="btn {{ style }}">Open the demo{{ " store" if long }}</button></form>{% endif %}
+{% endmacro %}
+{% block actions %}<a class="btn opt" href="/sample" data-fast>Customer page</a>{{ open("main", false) }}{% endblock %}
+{% block content %}
+<main class="wide">
+<section class="hero">
+  <h1>Refunds, paid once.</h1>
+  <p>HISAAB sends refunds for small online stores. When something looks wrong, it stops and asks you.</p>
+  <div class="cta">{{ open("main big") }}<a class="btn big" href="/sample" data-fast>See what customers see</a></div>
+</section>
+<div class="sw"><svg class="scene" viewBox="0 0 1440 480" role="img" aria-label="A receipt, a parcel, a card and a coin walking along a striped road">
+{{ draw.ribbon("M-20 300C240 200 420 210 700 285S1180 380 1460 190", 30) }}
+{{ draw.at("no", 70, 74, 190, -4) }}{{ draw.at("way", 395, 72, 215, 2) }}{{ draw.at("you", 800, 138, 210, 3) }}{{ draw.at("paid", 1172, 80, 215, -10) }}
+</svg></div>
+<section class="peek"><h2>See what needs you, skip the rest.</h2><div class="frame" inert>{% include "_board.html" %}</div></section>
+<section class="dark">
+  <svg class="rb" viewBox="0 0 1360 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true">{{ draw.ribbon("M-40 470C200 440 260 380 380 400S900 560 1400 410", 22) }}{{ draw.ribbon("M-40 20C160 60 420-10 640-30S1200 40 1400-40", 22) }}</svg>
+  <div><h2>Click twice. It pays once.</h2><p>If the app stops halfway through a payment, it asks the payment provider what happened before it sends anything again.</p><div class="cta">{{ open("big") }}</div></div>
+</section>
+{% if not real %}<p class="foot">The demo store is private to you and uses a pretend payment provider, so no real money moves. <a href="https://github.com/sevenhiremath/refund-consistency-lab">Code on GitHub</a></p>{% endif %}
+</main>
+{% endblock %}

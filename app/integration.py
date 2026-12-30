@@ -8,7 +8,7 @@ from typing import Any
 from app.domain.model import Delivery, Observation, Payment, RefundIntent
 from app.provider import NoAnswer, Provider
 from app.sender import reference
-from app.store import AdmissionResult, IngestResult, Store
+from app.store import REAL, AdmissionResult, IngestResult, Store
 
 
 # One payment, a handful of refunds. Bounded so a workspace cannot grow without limit.
@@ -90,9 +90,12 @@ class IntegrationService:
     protected result only.
     """
 
-    def __init__(self, store: Store, provider: Provider | None = None) -> None:
+    def __init__(
+        self, store: Store, provider: Provider | None = None, kind: str = REAL
+    ) -> None:
         self.store = store
         self.provider = provider
+        self._kind = kind
 
     # -- setup -----------------------------------------------------------
 
@@ -275,7 +278,7 @@ class IntegrationService:
             info = self.store.run_info(workspace_id)
         except ValueError as exc:
             raise IntegrationError(404, "unknown workspace") from exc
-        if info["kind"] != "integration":
+        if info["kind"] != self._kind:
             raise IntegrationError(404, "unknown workspace")
 
         payments = self.store.run_payments(workspace_id)

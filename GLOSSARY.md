@@ -6,7 +6,7 @@ The words this project uses for getting a customer's money back safely. Code, te
 
 **Payment**:
 Money captured from a customer. It decides how much can be refunded in total.
-_Avoid_: Order, transaction
+_Avoid_: Transaction
 
 **Refund**:
 One request to send part or all of a payment back. Its amount never changes.
@@ -60,3 +60,21 @@ _Avoid_: Override, approval
 
 **Reviewer**:
 A person allowed to make decisions. Each one signs in under their own name.
+
+**Store**:
+A shop that uses the desk. A demo store belongs to one visitor and never touches real money.
+_Avoid_: Account, tenant
+
+**Order**:
+What the customer bought, with one payment behind it. It is kept in its own workspace.
+
+**Desk**:
+The pages where a store's people send refunds and answer questions about them.
+_Avoid_: Dashboard, console
+
+**Ticket**:
+The random ID made when the send form opens. It becomes the refund's ID, so two clicks are one refund.
+
+**Customer link**:
+The address of the page where a customer follows their refund. If the refund was sent again, the link shows the newest one.
+_Avoid_: Tracking URL

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% set say = {
+  "way": ("Your refund is on its way", shop.name ~ " has sent it. This page will change when it is paid."),
+  "paid": ("Your refund has been paid", "If you cannot see it yet, check the statement of the account you paid with."),
+  "you": ("We are checking your refund", "We got an unclear answer about this payment, so " ~ shop.name ~ " is looking into it. You do not need to do anything."),
+  "no": ("This refund did not go through", shop.name ~ " knows and can send it again."),
+}[refund.kind] %}
+{% set paid = refund.kind == "paid" %}
+{% block title %}{{ say[0] }}{% endblock %}
+{% block top %}<header class="ctop">{{ shop.name }}</header>{% endblock %}
+{% block content %}
+<main class="cst"{% if live %} data-live{% endif %}>
+<div class="a">{{ refund.amount_paise | rupees }}</div>
+<h1>{{ say[0] }}</h1>
+<p class="m">{{ say[1] }}</p>
+<svg class="road" viewBox="0 0 980 330" role="img" aria-label="{{ say[0] }}">
+{{ draw.ribbon("M-900 250C-500 330-200 255 0 232S320 190 490 205S800 240 1000 205S1500 120 1900 230", 20) }}
+<path d="M92 196v-78h96v78z" fill="#f1f1f3"/><path d="M80 122V92q0-8 8-8h104q8 0 8 8v30z" fill="#ff7352"/><path d="M104 84h24v38h-24zM152 84h24v38h-24z" fill="#fff"/><path d="M80 120h120" stroke="#c8452a" stroke-width="5"/><rect x="126" y="146" width="28" height="50" rx="5" fill="#1d1d1f"/>
+{% if not paid %}<rect x="790" y="120" width="96" height="76" rx="14" fill="#f1f1f3"/><rect x="846" y="144" width="48" height="28" rx="10" fill="#1d1d1f"/><circle cx="862" cy="158" r="5" fill="#fff"/>{% endif %}
+{{ draw.at("way" if refund.kind == "you" else refund.kind, 742 if paid else 380, 66 if paid else 52, 190) }}
+<g font-family="Figtree" font-size="21" font-weight="600" text-anchor="middle" fill="#1d1d1f"><text x="140" y="60">{{ shop.name if shop.name | length < 24 else "The store" }}</text><text x="838" y="{{ 48 if paid else 96 }}">You</text></g>
+</svg>
+<p class="cfoot">Sent {{ refund.sent_at | when }}. Order {{ refund.number }}, {{ refund.item }}.{% if shop.email %}<br>Questions? <a href="mailto:{{ shop.email }}">Write to {{ shop.name }}</a>{% endif %}{% if sample %}<br><a href="/">Back to HISAAB</a>{% endif %}</p>
+</main>
+{% endblock %}

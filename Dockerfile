@@ -12,8 +12,6 @@ WORKDIR /srv
 
 COPY --chown=app:app pyproject.toml README.md ./
 COPY --chown=app:app app ./app
-# The scenario fixtures ship with the image. Without them the picker is empty.
-COPY --chown=app:app fixtures ./fixtures
 
 # Optional build-time SHA. Left empty so a platform value such as RENDER_GIT_COMMIT
 # is not masked by an image default.

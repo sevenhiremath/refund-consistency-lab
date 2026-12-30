@@ -1,0 +1,14 @@
+{# Small drawing helpers. #}
+{% macro icon(name) %}<svg class="i" aria-hidden="true"><use href="#{{ name }}"/></svg>{% endmacro %}
+
+{% macro character(kind) %}<svg class="ch {{ kind }}" viewBox="-8 0 176 160" aria-hidden="true"><use href="#{{ kind }}"/></svg>{% endmacro %}
+
+{% macro face(kind) %}<svg class="ch mini" viewBox="{{ {'paid': '22 22 118 118', 'way': '24 20 116 116', 'you': '20 12 120 120', 'no': '14 18 132 132'}[kind] }}" aria-hidden="true"><use href="#{{ kind }}-face"/></svg>{% endmacro %}
+
+{% macro at(kind, x, y, width, turn=0) %}<svg x="{{ x }}" y="{{ y }}" width="{{ width }}" height="{{ width * 160 // 176 }}" viewBox="-8 0 176 160" overflow="visible"><use href="#{{ kind }}" transform="rotate({{ turn }} 80 80)"/></svg>{% endmacro %}
+
+{% macro ribbon(path, width) %}{% for colour in ('#12b76a', '#4c9dff', '#ffcb3d', '#ff7352') %}<path d="{{ path }}" transform="translate(0 {{ loop.index0 * width }})" fill="none" stroke="{{ colour }}" stroke-width="{{ width + 1 }}"/>{% endfor %}{% endmacro %}
+
+{% macro logo() %}<svg viewBox="34 12 92 120" aria-hidden="true"><path d="M38 24q0-8 8-8h68q8 0 8 8v104l-14-10-14 10-14-10-14 10-14-10-14 10z" fill="#ffcb3d"/><path d="M56 38h32" fill="none" stroke="#d79600" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="64" cy="70" rx="7" ry="9" fill="#1d1d1f"/><ellipse cx="96" cy="70" rx="7" ry="9" fill="#1d1d1f"/><path d="M66 92q14 13 28 0" fill="none" stroke="#1d1d1f" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+
+{% macro tag(kind, label) %}<span class="st tag {{ kind }}">{{ face(kind) }}{{ label }}</span>{% endmacro %}

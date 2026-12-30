@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ refund.amount_paise | rupees }} to {{ refund.customer }}{% endblock %}
+{% block actions %}<a class="btn main" href="/desk?send=1" data-fast>{{ draw.icon("plus") }}Send a refund</a>{% endblock %}
+{% block content %}
+{% set here = "/desk/refunds/" ~ refund.refund_id %}
+{% set money = refund.amount_paise | rupees %}
+<main{% if live %} data-live{% endif %}>
+<a class="back" href="/desk" data-fast>{{ draw.icon("back") }}All refunds</a>
+<div class="head"><h1>{{ money }} to {{ refund.customer }}</h1>{{ draw.tag(refund.kind, refund.label) }}</div>
+<p>Order {{ refund.number }}, {{ refund.item }}</p>
+<div class="two">
+<div>
+{% if paid_twice_paise %}<p class="warn" role="alert"><b>{{ refund.first_name }} was paid {{ paid_twice_paise | rupees }} too much.</b> Both this refund and the one sent again arrived. Ask for it back.</p>{% endif %}
+{% if problem and (refund.kind == "paid" or refund.retried_as) %}<p class="warn" role="alert">{{ problem }}</p>{% endif %}
+{% if refund.kind == "you" %}
+<form class="ask" method="post" action="{{ here }}/answer">
+  <div class="q"><h2>Did {{ refund.first_name }} get the {{ money }}?</h2><p>{{ refund.why }} Look at your bank or provider statement, then tell us.</p></div>
+  <div class="bud">{{ draw.character("you") }}{{ draw.character("paid") }}{{ draw.character("no") }}</div>
+  <div class="full">
+    <input type="hidden" name="seen" value="{{ mark }}">
+    <div class="pick" role="radiogroup" aria-label="Did {{ refund.first_name }} get the money?">
+      <label><input type="radio" name="verdict" value="paid" required{% if typed and typed.verdict == "paid" %} checked{% endif %}><b>Yes, it arrived</b><span>We close this refund as paid.</span></label>
+      <label><input type="radio" name="verdict" value="not_paid"{% if typed and typed.verdict == "not_paid" %} checked{% endif %}><b>No, it didn't</b><span>You can then send it again safely.</span></label>
+    </div>
+    <label class="f" for="how">How did you check?</label>
+    <input class="in-t" id="how" name="how" maxlength="500" required placeholder="Bank statement, 29 Dec" value="{{ typed.how if typed }}">
+    {% if problem %}<p class="err" role="alert">{{ problem }}</p>{% endif %}
+    <button class="btn main big">Save answer</button>
+  </div>
+</form>
+{% elif refund.retried_as %}
+<div class="ask way"><div class="q"><h2>This was sent again</h2><p>The first one did not go through, so a new refund took its place.</p><a class="btn main big" href="/desk/refunds/{{ refund.retried_as }}" data-fast>See the new one</a></div><div class="bud">{{ draw.character("way") }}</div></div>
+{% elif refund.kind == "no" %}
+<form class="ask n" method="post" action="{{ here }}/again"><div class="q"><h2>This one didn't go through</h2><p>{% if decided %}You checked, and {{ refund.first_name }} did not get it. It is safe to send the {{ money }} again.{% else %}We check with your provider first, then send {{ refund.first_name }} the {{ money }} again.{% endif %}</p>{% if problem %}<p class="err" role="alert">{{ problem }}</p>{% endif %}<button class="btn main big">Send it again</button></div><div class="bud">{{ draw.character("no") }}</div></form>
+{% elif refund.kind == "way" %}
+<form class="ask way" method="post" action="{{ here }}/check"><div class="q"><h2>On the way to {{ refund.first_name }}</h2><p>You don't need to do anything. We ask you only if something looks wrong.</p>{% if problem %}<p class="err" role="alert">{{ problem }}</p>{% endif %}<button class="btn big">Ask the provider now</button></div><div class="bud">{{ draw.character("way") }}</div></form>
+{% endif %}
+<section{% if refund.kind != "paid" %} class="hist"{% endif %}>
+  <h2>What happened</h2>
+  <ol class="tl">
+  {% for moment in history %}
+    <li><span class="ic {{ moment.kind }}">{{ draw.face(moment.kind) }}</span><b>{{ moment.title }}</b><time>{{ moment.at | when(true) }}</time>{% if moment.detail %}<p>{{ moment.detail }}</p>{% endif %}</li>
+  {% endfor %}
+  </ol>
+</section>
+</div>
+<aside class="side">
+  <h2>Details</h2>
+  <dl><div><dt>Customer</dt><dd>{{ refund.customer }}</dd></div><div><dt>Order</dt><dd>{{ refund.number }}</dd></div><div><dt>Sent</dt><dd>{{ refund.sent_at | when }}</dd></div></dl>
+  {% if refund.retry_of %}<p>This replaces <a href="/desk/refunds/{{ refund.retry_of }}" data-fast>a refund that failed</a>.</p>{% endif %}
+  <h2>Customer link</h2>
+  <p>{{ refund.first_name }} can follow this refund without writing to you.</p>
+  <div class="cta left"><button class="btn" type="button" data-copy="{{ link }}">{{ draw.icon("link") }}Copy link</button><a class="btn" href="/r/{{ refund.refund_id }}" data-fast>See it</a></div>
+</aside>
+</div>
+</main>
+{% endblock %}

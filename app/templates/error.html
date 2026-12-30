@@ -1,9 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ title }} · Refund Consistency{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 {% block content %}
-  <h1>{{ title }}</h1>
-  <p>{{ message }}</p>
-  {% if hint %}<p class="muted">{{ hint }}</p>{% endif %}
-  <p><a href="/walkthrough">Back to scenarios</a></p>
-  <p class="muted small">Status {{ status }}</p>
+<main class="narrow"><div class="calm no">{{ draw.character("no") }}<div><h1>{{ title }}</h1><p>{{ message }}{% if hint %} {{ hint }}{% endif %}</p></div></div><a class="btn main" href="/">Go to the front page</a></main>
 {% endblock %}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.domain.money import MoneyError, format_paise, validate_currency, validate_paise
+from app.domain.money import MoneyError, validate_currency, validate_paise
 from app.domain.model import Observation, Payment, RefundIntent
 
 
@@ -56,11 +56,3 @@ def test_intent_amount_is_positive_paise():
 
     assert intent.amount_paise == 30_000
     assert intent.currency == "INR"
-
-
-@pytest.mark.parametrize(
-    ("paise", "rendered"),
-    [(30_000, "\u20b9300.00"), (20_000, "\u20b9200.00"), (35_050, "\u20b9350.50"), (1, "\u20b90.01")],
-)
-def test_rendering(paise, rendered):
-    assert format_paise(paise) == rendered

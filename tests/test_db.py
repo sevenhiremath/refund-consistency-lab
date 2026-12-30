@@ -129,3 +129,18 @@ def test_forty_requests_at_once_never_pass_the_captured_amount(database):
 
     # 1000 rupees captured and 300 each: exactly three fit in every payment.
     assert {workspace: accepted.count(workspace) for workspace in ids} == dict.fromkeys(ids, 3)
+
+
+@pytest.mark.postgres_only
+def test_a_server_that_starts_while_another_is_busy_waits_its_turn(database, monkeypatch):
+    monkeypatch.setattr(db, "WAIT_SECONDS", 1)
+    first, second = db.open_database(database), Store(database)
+    with first.write() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(4711)")
+        start = threading.Thread(target=second.initialize)
+        start.start()
+        # Longer than any normal request would wait.
+        time.sleep(2)
+        assert start.is_alive()
+    start.join(timeout=60)
+    second.create_workspace("ws", "psp", Payment("pay", 1_000))

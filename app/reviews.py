@@ -46,7 +46,7 @@ SAFE_HEADERS = {
 }
 
 
-def _reviewers() -> dict[str, str]:
+def reviewers() -> dict[str, str]:
     """Names and passwords from the environment. A bad entry closes the whole page."""
     people: dict[str, str] = {}
     for entry in os.environ.get(REVIEWERS_ENV, "").split(","):
@@ -68,10 +68,15 @@ class SignInNeeded(Exception):
     pass
 
 
-def signed_in(
-    credentials: HTTPBasicCredentials | None = Depends(HTTPBasic(auto_error=False)),
-) -> str:
-    people = _reviewers()
+security = HTTPBasic(auto_error=False)
+
+
+def signed_in(credentials: HTTPBasicCredentials | None = Depends(security)) -> str:
+    return sign_in(credentials)
+
+
+def sign_in(credentials: HTTPBasicCredentials | None) -> str:
+    people = reviewers()
     if not people:
         raise LabError(404, "not found")
     if credentials is not None:
@@ -97,7 +102,7 @@ def from_this_site(request: Request) -> None:
     """
     origin = request.headers.get("origin", "")
     if not origin or urlsplit(origin).netloc != request.headers.get("host", ""):
-        raise LabError(403, "this form has to be sent from the review page itself")
+        raise LabError(403, "This form has to be sent from this website itself.")
 
 
 router = APIRouter(prefix="/reviews")

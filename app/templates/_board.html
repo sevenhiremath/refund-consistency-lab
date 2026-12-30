@@ -1,0 +1,32 @@
+{# The list of refunds. Used by the desk, and by the front page as a picture. #}
+{% import "_draw.html" as draw %}
+{% if needs %}
+<div class="needs">
+{% for refund in needs %}
+  <section class="need">
+    <div>
+      <div class="a">{{ refund.amount_paise | rupees }}</div>
+      <b>{{ refund.customer }}, order {{ refund.number }}</b>
+      <p>{{ refund.why }}</p>
+    </div>
+    <a class="btn main" href="/desk/refunds/{{ refund.refund_id }}" data-fast>Check it</a>
+    {{ draw.character("you") }}
+  </section>
+{% endfor %}
+</div>
+{% elif count %}
+<div class="calm">{{ draw.character("paid") }}<b>Every refund has a clear answer.</b></div>
+{% endif %}
+<div class="panel" data-show="all">
+  <div class="tabs">
+    <button class="tab" type="button" data-tab="all" aria-pressed="true"><span><b>All</b><span>{{ count }} refund{{ "" if count == 1 else "s" }}, {{ money.values() | sum | rupees }}</span></span></button>
+    {% for kind, name in kinds.items() %}
+    <button class="tab" type="button" data-tab="{{ kind }}" aria-pressed="false">{{ draw.face(kind) }}<span><b>{{ name }}</b><span>{{ money[kind] | rupees }}</span></span></button>
+    {% endfor %}
+  </div>
+  {% for refund in refunds %}
+  <a class="row" data-kind="{{ refund.kind }}" href="/desk/refunds/{{ refund.refund_id }}" data-fast>{{ draw.face(refund.kind) }}<b>{{ refund.customer }}</b><span class="it">{{ refund.item }}</span><span class="s">{{ refund.label }}</span><span class="n">{{ refund.amount_paise | rupees }}</span><span class="d">{{ refund.sent_at | when }}</span></a>
+  {% endfor %}
+  <p class="none"{% if refunds %} hidden{% endif %}>No refunds here right now.</p>
+  {% if count > refunds | length %}<p class="none more">Showing the newest {{ refunds | length }}.</p>{% endif %}
+</div>

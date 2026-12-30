@@ -1,4 +1,4 @@
-from app.domain.money import CURRENCY, MoneyError, format_paise, validate_paise
+from app.domain.money import CURRENCY, MoneyError, validate_paise
 from app.domain.model import (
     CANONICAL_FAILED,
     CANONICAL_PENDING,
@@ -22,7 +22,6 @@ from app.domain.rules import admit, classify, settle
 __all__ = [
     "CURRENCY",
     "MoneyError",
-    "format_paise",
     "validate_paise",
     "CANONICAL_FAILED",
     "CANONICAL_PENDING",

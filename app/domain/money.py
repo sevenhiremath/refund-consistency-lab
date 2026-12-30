@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+
 CURRENCY = "INR"
 
 
@@ -39,5 +41,23 @@ def validate_currency_code(value: object) -> str:
     return value
 
 
-def format_paise(paise: int) -> str:
-    return "\u20b9%d.%02d" % (paise // 100, paise % 100)
+def rupees(paise: int) -> str:
+    """The way people in India write it: 1,23,456, with paise only when there are some."""
+    whole, rest = divmod(paise, 100)
+    digits = str(whole)
+    head, tail = digits[:-3], digits[-3:]
+    while head:
+        head, tail = head[:-2], head[-2:] + "," + tail
+    return "\u20b9" + tail + (".%02d" % rest if rest else "")
+
+
+def parse_rupees(text: str) -> int:
+    """What a person typed, in paise. Raises MoneyError when it is not a clear amount."""
+    clean = text.replace(",", "").replace("\u20b9", "").strip()
+    try:
+        paise = Decimal(clean) * 100
+        if not paise.is_finite() or paise != int(paise) or not 0 < paise <= 10**12:
+            raise MoneyError("not an amount")
+    except InvalidOperation:
+        raise MoneyError("not an amount") from None
+    return int(paise)

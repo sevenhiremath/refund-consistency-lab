@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Refunds, {{ shop.name }}{% endblock %}
+{% block actions %}
+<a class="btn opt" href="/desk/orders/new" data-fast>Add an order</a>
+<a class="btn main" href="/desk?send=1" data-open>{{ draw.icon("plus") }}Send a refund</a>
+{% endblock %}
+{% block content %}
+<main class="p"{% if live %} data-live{% endif %}>
+<h1>{% if needs %}{{ needs | length }} refund{{ " needs" if needs | length == 1 else "s need" }} you{% elif count %}All caught up{% else %}No refunds yet{% endif %}</h1>
+{% include "_board.html" %}
+</main>
+<dialog id="send" aria-labelledby="send-title"{% if panel %} open{% endif %}>
+<form method="post" action="/desk/refunds">
+  <div class="dh"><h2 id="send-title">Send a refund</h2><a class="x" href="/desk" data-close aria-label="Close">{{ draw.icon("close") }}</a></div>
+  {{ draw.character("way") }}
+  {% if orders %}
+  <input type="hidden" name="ticket" value="{{ ticket }}">
+  <div><label class="f" for="order">Order</label>
+    <select class="in-t" id="order" name="order">
+    {% for order in orders %}
+      <option value="{{ order.number }}" data-left="{{ order.left / 100 }}"{% if typed and typed.order == order.number %} selected{% endif %}>{{ order.number }}, {{ order.customer }}, {{ order.left | rupees }}</option>
+    {% endfor %}
+    </select>
+    <p class="hint">Not in the list? <a href="/desk/orders/new">Add the order</a></p></div>
+  <div><label class="f" for="amt">Amount in rupees</label>
+    <input class="in-t" id="amt" name="amount" inputmode="decimal" autocomplete="off" required value="{{ typed.amount if typed else (orders[0].left | rupees)[1:] }}">
+    <p class="hint" id="left">Send less for a part refund.</p>
+    <p class="err" id="problem" role="alert"{% if not problem %} hidden{% endif %}>{{ problem }}</p></div>
+  <div><label class="f" for="note">Reason, for your records</label>
+    <input class="in-t" id="note" name="note" maxlength="200" placeholder="Wrong size, returned" value="{{ typed.note if typed }}"></div>
+  <button class="btn main" id="go">Send refund</button>
+  {% else %}
+  <p>Every order has been refunded in full. Add an order to send another refund.</p>
+  <a class="btn main" href="/desk/orders/new">Add an order</a>
+  {% endif %}
+</form>
+</dialog>
+{% endblock %}

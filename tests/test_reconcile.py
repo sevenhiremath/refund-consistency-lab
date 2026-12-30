@@ -285,51 +285,6 @@ def test_future_lookup_is_allowed_once_nothing_is_left_to_deliver(store):
     assert runner.report(run_id).body["progress"]["tick"] == 99
 
 
-def test_api_rejects_a_future_lookup_then_steps(client):
-    run_id = client.post("/api/runs", json={"scenario": "pending_after_success"}).json()["run_id"]
-
-    rejected = client.post(
-        "/api/runs/%s/reconcile" % run_id, json={"refund_id": "R1", "tick": 10}
-    )
-    assert rejected.status_code == 400
-    body = rejected.json()
-    assert "next scheduled delivery" in body["error"]
-    assert body["hint"]
-
-    report = client.get("/api/runs/%s" % run_id).json()
-    assert report["actions"] == []
-    assert report["progress"]["tick"] == 0
-
-    stepped = client.post("/api/runs/%s/step" % run_id, json={"expected_cursor": 0})
-    assert stepped.status_code == 200
-    assert stepped.json()["event_id"] == "E8"
-
-    finished = client.post("/api/runs/%s/run" % run_id, json={"expected_cursor": 1})
-    assert finished.status_code == 200
-    assert finished.json()["progress"]["finished"] is True
-
-
-def test_page_rejects_a_future_lookup_then_steps(client):
-    location = client.post(
-        "/runs", data={"scenario": "pending_after_success"}, follow_redirects=False
-    ).headers["location"]
-
-    rejected = client.post(
-        location + "/reconcile", data={"refund_id": "R1", "tick": "10"}
-    )
-    assert rejected.status_code == 400
-    assert "next scheduled delivery" in rejected.text
-
-    stepped = client.post(
-        location + "/step", data={"expected_cursor": "0"}, follow_redirects=False
-    )
-    assert stepped.status_code == 303
-
-    finished = client.post(
-        location + "/run", data={"expected_cursor": "1"}, follow_redirects=True
-    )
-    assert finished.status_code == 200
-    assert "succeeded" in finished.text
 
 
 # -- D3: the digest carries the build identity ----------------------------
@@ -409,30 +364,6 @@ def test_lookup_three_is_rejected_then_the_run_completes(store):
     assert done.body["comparison"]["refunds"][0]["protected_status"] == "succeeded"
 
 
-def test_api_rejects_lookup_at_the_second_delivery_tick(client):
-    run_id = client.post("/api/runs", json={"scenario": "pending_after_success"}).json()["run_id"]
-
-    rejected = client.post(
-        "/api/runs/%s/reconcile" % run_id, json={"refund_id": "R1", "tick": 3}
-    )
-    assert rejected.status_code == 400
-    assert "next scheduled delivery at tick 2" in rejected.json()["error"]
-
-    assert client.get("/api/runs/%s" % run_id).json()["actions"] == []
-
-    stepped = client.post("/api/runs/%s/step" % run_id, json={"expected_cursor": 0})
-    assert stepped.status_code == 200
-    assert stepped.json()["event_id"] == "E8"
-
-    ok = client.post(
-        "/api/runs/%s/reconcile" % run_id, json={"refund_id": "R1", "tick": 3}
-    )
-    assert ok.status_code == 200
-
-    finished = client.post("/api/runs/%s/run" % run_id, json={"expected_cursor": 1})
-    assert finished.status_code == 200
-    assert finished.json()["progress"]["finished"] is True
-
 
 # -- D5: a lookup is re-checked inside the write transaction ---------------
 
@@ -486,27 +417,3 @@ def test_store_rejects_a_lookup_from_before_the_clock(store):
 
     assert len(store.actions(run_id)) == 2
     assert len(store.findings(run_id)) == 0
-
-
-def test_api_returns_clean_error_for_a_stale_lookup(client, monkeypatch):
-    from app.sim.provider import ProviderView
-
-    run_id = client.post("/api/runs", json={"scenario": "pending_after_success"}).json()["run_id"]
-    real_lookup = ProviderView.lookup
-
-    def interleaved(self, refund_id, tick):
-        result = real_lookup(self, refund_id, tick)
-        client.post("/api/runs/%s/run" % run_id, json={"expected_cursor": 0})
-        return result
-
-    monkeypatch.setattr(ProviderView, "lookup", interleaved)
-
-    response = client.post(
-        "/api/runs/%s/reconcile" % run_id, json={"refund_id": "R1", "tick": 2}
-    )
-
-    assert response.status_code == 409
-    assert "stale" in response.json()["error"]
-
-    report = client.get("/api/runs/%s" % run_id).json()
-    assert [a["kind"] for a in report["actions"]] == ["delivery", "delivery"]

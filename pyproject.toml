@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "refund-consistency-lab"
 version = "0.1.0"
-description = "A fault-injection lab for refund notification processing."
+description = "Sends refunds for small online stores, and never pays one twice."
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115,<1",
@@ -28,7 +28,7 @@ dev = [
 packages = ["app"]
 
 [tool.setuptools.package-data]
-app = ["templates/*.html"]
+app = ["templates/*.html", "static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

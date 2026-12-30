@@ -107,6 +107,8 @@ reads as pending rather than missing.
 
 ## Simulator
 
+A development tool in `app/sim/`. The website does not use it.
+
 A fixture declares a payment, its refunds, what the provider knows, and which
 notifications were actually delivered. Twelve fixtures live in `fixtures/`.
 
@@ -145,7 +147,7 @@ single-payment runs.
 python -m app.sim fixtures/duplicate_success.json
 ```
 
-## Reconciliation (demo only)
+## Reconciliation (simulator only)
 
 This section describes the simulator. The integration API has its own lookup
 route, where your backend records the answer. See [Integration API](#integration-api).
@@ -162,8 +164,7 @@ at tick 2, because that would move the clock backwards. After the delivery at ti
 applied, the next unapplied delivery is tick 3, so a lookup at tick 3 becomes valid.
 Once nothing is left to deliver any later tick works. A refused lookup writes nothing:
 no observation, action, finding or
-clock change. The page and the API both answer with a 400 that names the next delivery
-tick.
+clock change.
 
 The answer goes through the same ingest path as a webhook and is tagged `lookup`, so
 the rules decide what it means.
@@ -266,6 +267,9 @@ and pays only if the provider has never seen the reference.
 Set `REVIEWERS=asha:a-long-password,ravi:another-password` and open `/reviews`. Without it
 the page answers 404. Passwords need at least 12 characters. A bad entry closes the page for
 everyone until it is fixed.
+
+These pages cover every refund on the server, including those your backend registers through the
+API. Refunds sent from the desk are easier to answer there.
 
 The page lists refunds in `review` and refunds that are `stuck`. The person says whether the
 customer was paid and how they know. `decided_by` in the API names them.
@@ -394,7 +398,6 @@ workspace, no fixtures. The server's own records, read back through `GET
 | Identical retry not recorded | four delivery rows total, `a1` present once; the retry returned `recorded: false` |
 | Later pending does not undo success | `a4` with event `E9` accepted as `pending`; refund still `succeeded`, confirmed 30000 |
 | No fixture involved | `fixture_text` empty, zero demo action rows, run kind `integration` |
-| Surfaces stay separate | `/runs/{id}` and `/api/runs/{id}` both 404 for this workspace |
 | Key enforced | no key 401, wrong key 401 |
 
 Final status: one refund, 30000 confirmed, 0 under review, no findings and no
@@ -408,124 +411,117 @@ Identity is scoped to one workspace and one provider. The same provider event id
 two workspaces is two independent observations. Deduplication is not promised across
 workspaces.
 
-## Pages
+## Stores, orders and the desk
 
-Four destinations: **Overview** (`/`), **Story** (`/story`), **Demo** (`/walkthrough`) and
-**Integrate** (`/integrate`). `/reviews` is not linked, because it needs a sign in. The visual system is a dark charcoal canvas with a navigation rail on
-desktop that becomes a top bar on narrow screens, one accent green for confirmed
-amounts and amber for amounts under review.
+An order is one payment, so each order gets its own workspace. Four tables sit next to the
+engine's own, in `app/desk_store.py`:
 
-The demo console leads with one refund summary: status, confirmed amount and amount
-under review. Processing controls and the notification history follow, so both fit on
-the first screen at a normal desktop size. The naive comparison is a collapsed panel
-whose summary line already shows both totals, so the difference is easy to
-open during a demo and the timeline stays in view. Longer explanations, evidence,
-identifiers and the full comparison sit behind disclosures.
+| Table | What it holds |
+|---|---|
+| `stores` | name, email and kind. The kind is `integration` for a real store and `demo_store` for a demo |
+| `orders` | number, customer and item, one row per workspace. A number is unique inside a store |
+| `desk_refunds` | the note and time of a refund sent from the desk. Its ID is also the customer's link |
+| `demo_payouts` | what the demo provider would have paid |
 
-Every figure is rendered from the same report the JSON API returns. Nothing is
-precomputed for the walkthrough, and a scenario's explanation never asserts a current
-total before the deliveries run.
+A server runs one of two ways:
 
-A run page offers Step, Run to end, Reconcile, Replay and Download evidence.
+- **With `PROVIDER_URL`** it has one store, called `main` inside. People sign in with
+  `REVIEWERS`, and refunds go to that provider. `/demo` answers 404.
+- **Without it** each visitor gets a private demo store, opened by a random ID in a cookie. The
+  newest 300 demo stores are kept and older ones are deleted.
 
-Every number on the page comes from a `RunReport` built in `app/lab_service.py`.
-Templates format values, they never calculate them, so the page and the evidence
-download cannot disagree.
-
-The JSON API mirrors the page:
+The sender only takes refunds from workspaces of its own kind. So a real provider is never asked
+to pay a demo refund, even if both are in one database.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/scenarios` | fixture list |
-| POST | `/api/runs` | start a run |
-| GET | `/api/runs/{id}` | full report |
-| POST | `/api/runs/{id}/step` | apply one delivery, needs `expected_cursor` |
-| POST | `/api/runs/{id}/run` | apply the rest |
-| POST | `/api/runs/{id}/reconcile` | ask the provider about a refund |
-| POST | `/api/runs/{id}/replay` | replay into a new run |
-| GET | `/api/runs/{id}/evidence` | report download |
+| GET | `/` | front page |
+| GET | `/sample` | the customer page with a made up refund |
+| POST | `/demo` | open a demo store |
+| GET | `/desk` | the list of refunds |
+| POST | `/desk/refunds` | send a refund |
+| GET | `/desk/refunds/{id}` | one refund |
+| POST | `/desk/refunds/{id}/answer` | say whether the customer was paid |
+| POST | `/desk/refunds/{id}/again` | replace a failed refund |
+| POST | `/desk/refunds/{id}/check` | ask the provider now |
+| GET | `/desk/orders/new`, POST `/desk/orders` | add an order by hand |
+| GET | `/r/{id}` | what the customer sees. No sign in, no customer name |
+| POST | `/v1/orders` | add an order from your website. Needs the API key |
 
-Errors return an HTML page for routes and JSON for `/api`, with the same status code.
-Unknown runs and scenarios are 404, a stale cursor is 409, an invalid lookup including
-one past the next delivery is 400, and a lookup that goes stale while the provider is
-being asked is 409.
+`POST /v1/orders` takes `number`, `customer`, `item`, `paid_paise` and `payment_id`. A number
+that already exists gets a 409 and changes nothing.
 
-A step response carries an `outcome`. Repeating a delivery attempt with identical
-content returns the recorded outcome with `applied: false`. Reusing an attempt id with
-different content returns `attempt_conflict`: the original row is untouched, neither
-projection moves, and the attempted payload is kept as finding evidence. That is a 200
-rather than a 409, matching how a reused event id with a different payload is already
-handled. A 409 is reserved for a conflict with the run's current state, where retrying
-against fresh state is the right advice.
+The words on the desk come from the engine's states:
 
-Each distinct conflicting claim gets its own finding, keyed by the attempt id and a
-digest of the claim, so a second and third conflict do not overwrite the first.
-Repeating an identical conflicting claim is idempotent.
+| Desk | Engine |
+|---|---|
+| Needs you | `review`, or `pending` when sending is `stuck` |
+| On the way | `pending` |
+| Paid | `succeeded` |
+| Didn't go through | `failed` |
 
-A lookup result is used only if the run has not moved past it. The check runs twice:
-before asking the provider, and again inside the write transaction that records the
-result. The provider call happens outside the database lock, so a delivery can be
-applied in between; when that happens the result is stale, nothing is written, and the
-caller gets a 409.
+Rules worth knowing:
 
-The frontend is server-rendered HTML with a small amount of JavaScript that disables
-a submitted button and shows a busy note. A separate frontend framework would give
-partial updates and richer local state, at the cost of a second toolchain, a build
-step, and a second place where a refund number could be computed. This page is a
-table and a few buttons, so the reload is cheap and keeping every number in the
-backend is worth more.
+- The refund's ID is a random ticket made when the form opens. The same ticket again returns the
+  first refund. The same ticket with another amount or order is refused.
+- "Send it again" asks the provider first, unless a person already said the money never arrived.
+- A customer's link follows the refund that replaced theirs.
+- Forms only work from this website itself. The server checks the `Origin` header.
+
+### Keeping pages light
+
+- Pages are drawn on the server. One script of a few kilobytes makes them quicker, and sending,
+  answering and adding orders work without it.
+- Nothing moves by itself. The approved design had pictures that never stopped moving, and in a
+  visible window they used about 20% of a processor core for the page and 21 to 25% more for
+  graphics. Without them both were about 0.1%. A test fails if an endless animation comes back.
+- Each picture is drawn once per page and reused, so a long list stays small.
+- Text is compressed. Styles, script and fonts are kept by the browser until they change.
+- Resting the pointer on a link fetches that page early, in browsers that support it.
+- Pages with a refund on the way look again after 2 seconds, then less and less often, at most
+  every 30 seconds, and only while the tab is visible.
 
 ## Browser check
 
 Development only, not part of the test suite:
 
 ```
-python -m uvicorn app.main:app --port 8010
+python -m uvicorn app.main:app --port 8031
 python tools/browser_check.py
 ```
 
-It drives a local browser through the picker, a stepped run, duplicates, a lookup
-recovery, an unresolved conflict, the loading state, the evidence download and both
-error pages. Set `LAB_BROWSER_CHANNEL` to `chrome` or leave it empty for bundled
-Chromium.
+It uses the demo store on a computer and a phone size: sends a refund with a double click,
+answers a question, sends again, and opens the customer page. It also sends one refund with
+JavaScript turned off. Set `BROWSER_CHANNEL` to `chrome` or leave it empty for bundled Chromium.
 
 ## Hosting the public demo
 
-The live demo is one free Render web service with SQLite inside the container. Pushing to
-`main` redeploys it, because `render.yaml` sets `autoDeploy`. It has no API key, provider or
-reviewers configured, so only the demo pages work there.
+The live demo is one free Render web service with SQLite inside the container. `render.yaml` sets
+`autoDeploy`, so a push to `main` should redeploy it. It has no API key, provider or reviewers
+configured, so it only runs demo stores.
 
-### What storage does and does not survive
+- The free server sleeps after 15 minutes without visitors. Render says waking it takes about a
+  minute.
+- Demo stores are lost when it sleeps, restarts or is redeployed. A visitor then opens a new one.
+- There is one instance and one SQLite file.
+- WAL on a mounted network volume is unverified. That is why `/health` distinguishes `degraded`
+  from `error` when `journal_mode` is not `wal`.
+- There is no limit on how fast visitors can open demo stores. Only the number kept is limited.
+- The image has no browser tooling and no fixtures.
 
-Runtime files live in the container's writable layer, and what happens to that layer
-depends on how the container is handled.
+### Why not Vercel
 
-- `docker restart` on the same container keeps the layer, so a local restart keeps
-  the database.
-- Replacing the container does not. A redeploy, a new image, or a platform restart
-  that recreates the container starts from the image, so stored runs are gone.
-- The free instance sleeps after a period of inactivity and starts again on the next
-  request. Do not rely on stored runs surviving that.
+Vercel runs a FastAPI app as functions that stop when nobody is asking. This app needs three
+things from its host:
 
-Every run is short lived and starts from a bundled fixture, so the demo
-still works after stored runs are lost. A restart during a demo means the link needs one request
-to wake, and any run created before it must be started again.
+- A sender that keeps running, so a refund is still sent after the visitor leaves. On Vercel's
+  free plan a scheduled job runs once a day at most.
+- A database that stays. Vercel's own docs say a SQLite file cannot persist there, so it would
+  need a hosted PostgreSQL.
+- One process that finishes what it started after a crash.
 
-### Other notes
-
-- There is one instance and one SQLite file. No external database.
-- WAL on a mounted network volume is unverified. SQLite needs shared memory for
-  WAL, and network-backed volumes can fall back to a rollback journal. That is why
-  `/health` distinguishes `degraded` from `error` instead of failing the whole site
-  when `journal_mode` is not `wal`.
-- The image has no browser tooling. Playwright is a dev extra and `tools/` is not
-  copied, so the runtime has no test dependency.
-
-The shape of public input is bounded: a scenario name that must exist in the
-bundled list, a run id, an integer cursor and an integer tick, with no free text and no
-upload. The number of runs is not bounded. Any visitor can create runs indefinitely,
-at roughly 2 KB of database each, and there is no rate limit or eviction. A single
-public instance would need one before it faced real traffic; it has none today.
+It could be done with a hosted PostgreSQL and a sender that runs inside requests. Checked in
+December 2026.
 
 ## Tests
 

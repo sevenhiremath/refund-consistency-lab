@@ -21,7 +21,8 @@ services:
       DATABASE_URL: postgresql://postgres:local-only@db:5432/refunds
       INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-local-demo-key}
       PROVIDER_URL: http://provider:8050
-      # Example: REVIEWERS=asha:a-long-password docker compose up
+      STORE_NAME: ${STORE_NAME:-Kaaya Home}
+      # The people who can sign in. Example: asha:a-long-password
       REVIEWERS: ${REVIEWERS:-}
     ports:
       - "127.0.0.1:7860:7860"

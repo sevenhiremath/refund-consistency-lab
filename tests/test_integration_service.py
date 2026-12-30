@@ -6,9 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from app.errors import LabError
 from app.integration import IntegrationError, IntegrationService
-from app.lab_service import LabService
 from app.sim.fixture import load_fixture
 from app.sim.runner import Runner
 from app.sim.store import LabStore
@@ -285,21 +283,6 @@ def test_status_excludes_naive_results_and_simulator_clocks(service):
 # -- surface separation --------------------------------------------------
 
 
-def test_demo_service_refuses_an_integration_workspace(store, service):
-    created = workspace(service)
-    lab = LabService(store)
-
-    for call in (
-        lambda: lab.report(created.workspace_id),
-        lambda: lab.step(created.workspace_id, 0),
-        lambda: lab.run_to_end(created.workspace_id, 0),
-        lambda: lab.reconcile(created.workspace_id, "R1", 0),
-        lambda: lab.replay(created.workspace_id),
-    ):
-        with pytest.raises(LabError) as exc:
-            call()
-        assert exc.value.status_code == 404
-
 
 def test_integration_service_refuses_a_demo_run(store, service):
     runner = Runner(store)
@@ -315,16 +298,6 @@ def test_integration_service_refuses_a_demo_run(store, service):
     with pytest.raises(IntegrationError):
         service.submit_delivery(demo, "a9", "E9", "R1", "succeeded", 10_000)
 
-
-def test_demo_runs_still_work(store):
-    lab = LabService(store)
-    runner = Runner(store)
-    demo = runner.start(load_fixture(FIXTURES / "duplicate_success.json"))
-    lab.run_to_end(demo, 0)
-
-    report = lab.report(demo)
-    assert report.body["comparison"]["protected_confirmed_paise"] == 30_000
-    assert report.body["comparison"]["naive_total_paise"] == 90_000
 
 
 def test_refund_limit_holds_under_concurrent_registration(store, service):

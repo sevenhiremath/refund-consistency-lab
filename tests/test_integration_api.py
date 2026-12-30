@@ -423,10 +423,8 @@ def test_no_configured_key_means_the_surface_is_absent(database, monkeypatch):
         )
         assert response.status_code == 404
 
-        # The public demonstration still works without a key.
+        # The website still works without a key.
         assert client.get("/").status_code == 200
-        assert client.get("/walkthrough").status_code == 200
-        assert client.get("/api/scenarios").status_code == 200
 
 
 def test_no_response_ever_contains_the_key(client):

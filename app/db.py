@@ -21,6 +21,7 @@ from psycopg_pool import ConnectionPool
 
 # How long a caller waits for a lock or a connection before giving up.
 WAIT_SECONDS = 5.0
+START_SECONDS = 60
 MAX_CONNECTIONS = 20
 
 ERRORS = (sqlite3.Error, psycopg.Error)
@@ -176,7 +177,9 @@ class PostgresDatabase:
 
     def initialize(self, schema: Sequence[str]) -> None:
         with self.write() as conn:
-            # Two servers starting together must not create the same table at once.
+            # Two servers starting together must not create the same table at once. Waiting
+            # a while is fine here. Giving up would leave a server without its database.
+            conn.execute("SET LOCAL lock_timeout = '%ds'" % START_SECONDS)
             conn.execute("SELECT pg_advisory_xact_lock(4711)")
             for statement in schema:
                 conn.execute(statement)

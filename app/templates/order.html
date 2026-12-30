@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Add an order{% endblock %}
+{% block content %}
+<main class="narrow">
+<a class="back" href="/desk" data-fast>{{ draw.icon("back") }}All refunds</a>
+<div class="head"><h1>Add an order</h1></div>
+<p>You can refund an order once it is here. You can never refund more than the customer paid.</p>
+<form class="fields" method="post" action="/desk/orders">
+  {% for name, label, hint in (("number", "Order number", "#2048"), ("customer", "Customer", "Priya Menon"), ("item", "What they bought", "Cotton napkins, set of 6"), ("paid", "Amount paid in rupees", "1299")) %}
+  <div><label class="f" for="{{ name }}">{{ label }}</label><input class="in-t" id="{{ name }}" name="{{ name }}" maxlength="80" required autocomplete="off" placeholder="{{ hint }}" value="{{ typed[name] }}"{% if name == "paid" %} inputmode="decimal"{% endif %}></div>
+  {% endfor %}
+  {% if problem %}<p class="err" role="alert">{{ problem }}</p>{% endif %}
+  <button class="btn main big">Add order</button>
+</form>
+</main>
+{% endblock %}

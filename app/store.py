@@ -219,6 +219,11 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# What a workspace is for. The real provider is only ever asked about REAL ones.
+REAL = "integration"
+DEMO_STORE = "demo_store"
+
+
 class Store:
     """Saves deliveries, evidence and results for every workspace.
 
@@ -250,14 +255,14 @@ class Store:
     # -- setup -----------------------------------------------------------
 
     def _insert_run(
-        self, conn: Any, run_id: str, provider: str, kind: str
+        self, conn: Any, run_id: str, provider: str, kind: str, at: str = ""
     ) -> None:
         conn.execute(
             """
             INSERT INTO runs (run_id, provider, created_at, kind)
             VALUES (?, ?, ?, ?)
             """,
-            (run_id, provider, _now(), kind),
+            (run_id, provider, at or _now(), kind),
         )
 
     def _insert_run_state(self, conn: Any, run_id: str, **fixture) -> None:
@@ -320,7 +325,7 @@ class Store:
         exist without its payment, so both rows commit together or neither does.
         """
         with self.db.write(run_id) as conn:
-            self._insert_run(conn, run_id, provider, "integration")
+            self._insert_run(conn, run_id, provider, REAL)
             self._insert_run_state(conn, run_id)
             self._insert_payment(conn, run_id, payment)
 
@@ -395,75 +400,91 @@ class Store:
         start a payment, because the caller may have sent that refund already.
         """
         with self.db.write(run_id) as conn:
-            row = conn.execute(
-                "SELECT captured_paise, currency FROM payments WHERE run_id = ? AND payment_id = ?",
-                (run_id, refund.payment_id),
-            ).fetchone()
-            if row is None:
-                return AdmissionResult(False, "unknown_payment", ())
+            return self._admit(conn, run_id, refund, max_refunds, send_at)
 
-            payment = Payment(refund.payment_id, row["captured_paise"], row["currency"])
-            intents = self._intents(conn, run_id)
-            # A retry is judged on the evidence as it stands under the write lock, so
-            # a late success cannot slip in between the check and the insert.
-            deliveries = self._deliveries(conn, run_id) if refund.retry_of else ()
-            decisions = self._decisions(conn, run_id) if refund.retry_of else ()
-            result = admit(payment, intents, refund, deliveries, decisions)
+    def _admit(
+        self,
+        conn: Any,
+        run_id: str,
+        refund: RefundIntent,
+        max_refunds: int | None = None,
+        send_at: float | None = None,
+    ) -> AdmissionResult:
+        row = conn.execute(
+            "SELECT captured_paise, currency FROM payments WHERE run_id = ? AND payment_id = ?",
+            (run_id, refund.payment_id),
+        ).fetchone()
+        if row is None:
+            return AdmissionResult(False, "unknown_payment", ())
 
-            if result.accepted and result.reason == "accepted":
-                existing = len(
-                    [i for i in intents if i.payment_id == payment.payment_id]
+        payment = Payment(refund.payment_id, row["captured_paise"], row["currency"])
+        intents = self._intents(conn, run_id)
+        # A retry is judged on the evidence as it stands under the write lock, so
+        # a late success cannot slip in between the check and the insert.
+        deliveries = self._deliveries(conn, run_id) if refund.retry_of else ()
+        decisions = self._decisions(conn, run_id) if refund.retry_of else ()
+        result = admit(payment, intents, refund, deliveries, decisions)
+
+        if result.accepted and result.reason == "accepted":
+            existing = len(
+                [i for i in intents if i.payment_id == payment.payment_id]
+            )
+            if max_refunds is not None and existing >= max_refunds:
+                return AdmissionResult(
+                    False, "refund_limit_reached", tuple(intents)
                 )
-                if max_refunds is not None and existing >= max_refunds:
-                    return AdmissionResult(
-                        False, "refund_limit_reached", tuple(intents)
-                    )
+            conn.execute(
+                """
+                INSERT INTO refund_intents
+                    (run_id, refund_id, payment_id, amount_paise, currency, retry_of)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    refund.refund_id,
+                    refund.payment_id,
+                    refund.amount_paise,
+                    refund.currency,
+                    refund.retry_of,
+                ),
+            )
+            # An admitted refund has a result from the moment it exists, so a
+            # refund with no notifications still reads as pending rather than
+            # missing.
+            self._apply_projections(conn, run_id)
+            if send_at is not None:
                 conn.execute(
                     """
-                    INSERT INTO refund_intents
-                        (run_id, refund_id, payment_id, amount_paise, currency, retry_of)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO sends (run_id, refund_id, state, next_try_at)
+                    VALUES (?, ?, 'open', ?)
                     """,
-                    (
-                        run_id,
-                        refund.refund_id,
-                        refund.payment_id,
-                        refund.amount_paise,
-                        refund.currency,
-                        refund.retry_of,
-                    ),
+                    (run_id, refund.refund_id, send_at),
                 )
-                # An admitted refund has a result from the moment it exists, so a
-                # refund with no notifications still reads as pending rather than
-                # missing.
-                self._apply_projections(conn, run_id)
-                if send_at is not None:
-                    conn.execute(
-                        """
-                        INSERT INTO sends (run_id, refund_id, state, next_try_at)
-                        VALUES (?, ?, 'open', ?)
-                        """,
-                        (run_id, refund.refund_id, send_at),
-                    )
-            return result
+        return result
 
     # -- sending ---------------------------------------------------------
 
-    def claim_send(self, now: float, hold_until: float) -> SendJob | None:
+    def claim_send(
+        self, now: float, hold_until: float, kind: str = REAL
+    ) -> SendJob | None:
         """Take the next refund that is due and save that we are about to ask.
 
         The evidence is read again here. A retry may have been approved an hour ago, and
         its original may have worked since. Then the retry waits instead of paying.
+
+        Only workspaces of this ``kind`` are looked at, so a real provider is never asked
+        to pay a demo refund.
         """
         while True:
             with self.db.read() as conn:
                 due = conn.execute(
                     """
-                    SELECT run_id, refund_id FROM sends
-                    WHERE state = 'open' AND next_try_at <= ?
-                    ORDER BY next_try_at LIMIT 1
+                    SELECT s.run_id, s.refund_id FROM sends s
+                    JOIN runs r ON r.run_id = s.run_id AND r.kind = ?
+                    WHERE s.state = 'open' AND s.next_try_at <= ?
+                    ORDER BY s.next_try_at LIMIT 1
                     """,
-                    (now,),
+                    (kind, now),
                 ).fetchone()
             if due is None:
                 return None
@@ -693,6 +714,7 @@ class Store:
         run_id: str,
         provider: str,
         delivery: Delivery,
+        at: str = "",
     ) -> IngestResult:
         run = conn.execute(
             "SELECT provider FROM runs WHERE run_id = ?", (run_id,)
@@ -834,7 +856,7 @@ class Store:
                 accepted,
                 conflict,
                 outcome,
-                _now(),
+                at or _now(),
             ),
         )
 
@@ -930,6 +952,7 @@ class Store:
         refund_id: str | None,
         event_id: str | None,
         detail: str,
+        at: str = "",
     ) -> None:
         conn.execute(
             """
@@ -940,7 +963,7 @@ class Store:
                 kind = excluded.kind,
                 detail = excluded.detail
             """,
-            (run_id, key, kind, refund_id, event_id, detail, _now()),
+            (run_id, key, kind, refund_id, event_id, detail, at or _now()),
         )
 
     def _apply_projections(self, conn: Any, run_id: str) -> None:

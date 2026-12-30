@@ -10,7 +10,7 @@ def test_health_reports_ready_database(client, database):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert body["service"] == "refund-consistency-lab"
+    assert body["service"] == "hisaab"
     assert body["git_sha"] == "tests-sha"
     assert body["database"]["journal_mode"] == "wal"
     assert body["database"]["writable"] is True

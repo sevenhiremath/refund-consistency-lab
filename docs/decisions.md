@@ -471,3 +471,39 @@ Chosen over building accounts.
 Why: decisions need a real name, and this gives one with no new package or login page.
 Cost: names and passwords live in an environment variable. There is no sign out button and
 no limit on guesses, so passwords must be long, and the page must only be served over HTTPS.
+
+## The website is a refund desk, not a lab
+
+Chosen over showing scenarios and a side by side comparison with a simple app.
+Why: a shop owner has refunds to send, not faults to inject. The crash proof stays in the
+repository, in `tools/crash_drill.py` and the tests.
+Cost: a visitor no longer sees a crash happen on the site.
+
+## An order is one workspace
+
+Chosen over changing the engine to hold many payments.
+Why: every rule, lock and test already works for one payment. The desk only adds who and what.
+Cost: a store with many orders has many workspaces, and the list needs a join over five tables.
+
+## The refund's ID is made when the form opens
+
+Chosen over disabling the button and hoping.
+Why: a button can be clicked twice before a page answers, and a phone can send a form again. The
+same ID twice is one refund, because the database says so.
+Cost: opening the form again makes a new ID, so a person can still send two part refunds on
+purpose. Together they can never pass what the customer paid.
+
+## Demo stores and real stores are different kinds of data
+
+Chosen over a setting that says "this is a demo".
+Why: a setting can be wrong. The sender for a real provider cannot see a demo refund, whatever
+the settings are.
+Cost: one more column to check in the query that picks the next refund.
+
+## Nothing on a page moves by itself
+
+Chosen over the moving pictures in the approved design.
+Why: measured in a visible window, they kept about a fifth of a processor core busy for the page
+and slightly more for graphics, all the time. Clicks were already fast. The site felt slow
+because the computer never rested.
+Cost: the pages are less playful. The pictures still change with what you do.

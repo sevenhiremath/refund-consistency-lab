@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from app.provider import Answer, NoAnswer, Provider
-from app.store import SendJob, Store
+from app.store import REAL, SendJob, Store
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,7 @@ class Sender:
         clock: Callable[[], float] = time.time,
         hold_seconds: float = HOLD_SECONDS,
         max_tries: int = MAX_TRIES,
+        kind: str = REAL,
         checkpoint: Callable[[str], None] = lambda step: None,
     ) -> None:
         self.store = store
@@ -59,6 +60,7 @@ class Sender:
         self._clock = clock
         self._hold_seconds = hold_seconds
         self._max_tries = max_tries
+        self._kind = kind
         # The crash tests use this to stop the program at an exact step.
         self._checkpoint = checkpoint
 
@@ -66,7 +68,7 @@ class Sender:
         """Handle one refund that is due. None means there is nothing to do."""
         self._checkpoint("before the note")
         now = self._clock()
-        job = self.store.claim_send(now, now + self._hold_seconds)
+        job = self.store.claim_send(now, now + self._hold_seconds, self._kind)
         if job is None:
             return None
         self._checkpoint("after the note")
