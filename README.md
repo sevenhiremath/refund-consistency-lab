@@ -1,5 +1,7 @@
 # HISAAB (Refund Consistency)
 
+[![Checks](https://github.com/sevenhiremath/refund-consistency-lab/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/sevenhiremath/refund-consistency-lab/actions/workflows/checks.yml)
+
 A refund service that pays a customer once, even when messages repeat, arrive in the wrong
 order, or the app dies halfway through a payment. When it cannot be sure, it asks a person.
 
