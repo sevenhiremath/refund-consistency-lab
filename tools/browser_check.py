@@ -39,6 +39,12 @@ def look(page: Page, size: str, name: str) -> None:
 def walk(page: Page, size: str) -> None:
     page.goto(BASE)
     look(page, size, "front")
+    page.locator("[data-tab=paid]").click()
+    check(size + ": the front page tabs work", page.locator(".row:visible").count() == 4)
+    page.locator("[data-tab=all]").click()
+    page.locator(".row", has_text="Fatima Shaikh").click()
+    expect(page.locator("h1")).to_have_text("₹2,250 to Fatima Shaikh")
+    check(size + ": a front page refund opens in the demo", True)
     page.goto(BASE + "/sample")
     look(page, size, "customer")
 

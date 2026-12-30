@@ -45,8 +45,9 @@ svg.ch{background:none!important}
 .sw{overflow:hidden}
 .peek{max-width:1136px;margin:70px auto 0;padding:0 24px}
 .peek h2{font-size:clamp(34px,4.6vw,56px);text-align:center;margin-bottom:34px}
-.frame{border:1px solid var(--line);border-radius:26px;padding:26px;background:var(--wash);max-height:640px;overflow:hidden}
+.frame{border:1px solid var(--line);border-radius:26px;padding:26px;background:var(--wash)}
 .frame .panel{background:#fff}
+.frame .needs{margin-top:0}
 .dark{margin:80px auto 40px;max-width:1360px;width:calc(100% - 40px);border-radius:32px;background:#111114;color:#fff;position:relative;overflow:hidden;padding:96px 24px 100px;text-align:center}
 .dark>svg.rb{position:absolute;inset:0;width:100%;height:100%}
 .dark>div{position:relative}
@@ -77,6 +78,7 @@ svg.ch{background:none!important}
 .tab:focus-visible{outline-offset:-4px}
 .row{display:grid;grid-template-columns:44px 1.1fr 1.3fr 170px 110px 70px;gap:16px;align-items:center;padding:13px 22px;text-decoration:none;border-top:1px solid var(--line)}
 .tabs+.row{border-top:0}
+button.row{width:100%;border:0;border-top:1px solid var(--line);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .row:hover{background:var(--wash)}
 .row b{font-weight:600}
 .row .n{text-align:right;font-weight:600}
@@ -95,7 +97,7 @@ svg.ch{background:none!important}
 .ask.n{background:var(--ct)}
 .ask h2{font-size:36px}
 .ask p{color:#4c4840;margin-top:10px;max-width:52ch}
-.ask .full{grid-column:1/-1}
+.ask .full{grid-column:1/-1;margin-top:22px}
 .pick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px}
 .pick label{background:#fff;border-radius:18px;padding:16px 20px;cursor:pointer;border:2.5px solid #fff;transition:border-color .16s}
 .pick label:hover{border-color:#bdbdc4}

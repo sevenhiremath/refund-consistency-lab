@@ -118,6 +118,17 @@ def test_the_front_page_leads_to_a_store_with_work_to_do(server):
     assert "9 refunds, ₹13,103" in page.text
 
 
+def test_a_refund_on_the_front_page_opens_the_same_one_in_the_demo(server):
+    front = server.get("/").text
+    assert "inert" not in front
+    for number, name in (("#2041", "Meera Nair"), ("#2044", "Fatima Shaikh")):
+        assert 'name="order" value="%s"' % number in front
+        page = server.post("/demo", data={"order": number})
+        assert page.url.path == "/desk/refunds/" + by_number(server, number)["refund_id"]
+        assert name in page.text
+    assert server.post("/demo", data={"order": "#1"}).url.path == "/desk"
+
+
 def test_opening_the_demo_again_keeps_the_same_store(visitor):
     first = shop_of(visitor)
     visitor.post("/demo")

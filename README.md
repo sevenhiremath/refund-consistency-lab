@@ -60,8 +60,8 @@ does not slow down as history grows (two runs). With 16 refund requests at a tim
 PostgreSQL handled 551 a second and SQLite 156, in one run on a laptop that was also doing other
 work. None of the 3,600 requests was wrongly accepted or refused (`python tools/bench.py`).
 
-**Tests.** 423 tests, run on both SQLite and PostgreSQL (3 are skipped on SQLite and 1 on
-PostgreSQL, because they are about the other one). In 63 checks one rule was broken on purpose,
+**Tests.** 424 tests, run on both SQLite and PostgreSQL (3 are skipped on SQLite and 1 on
+PostgreSQL, because they are about the other one). In 65 checks one rule was broken on purpose,
 and a test failed each time. A browser check walks through the demo on a computer and a phone
 size.
 

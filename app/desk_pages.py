@@ -127,6 +127,7 @@ def front(request: Request) -> Response:
     needs = [refund for refund in refunds if refund.kind == "you"]
     answer = _page(request, "front.html", {
         "needs": needs, "refunds": refunds, "money": money, "count": len(refunds),
+        "sample": True,
         "real": bool(request.app.state.settings.provider_url),
     })
     answer.headers["Cache-Control"] = "public, max-age=300"
@@ -152,13 +153,19 @@ def track(request: Request, refund_id: str, desk: Annotated[Desk, Depends(the_de
 
 
 @router.post("/demo")
-def open_demo(request: Request, desk: Annotated[Desk, Depends(the_desk)]) -> Response:
+def open_demo(request: Request, desk: Annotated[Desk, Depends(the_desk)],
+              order: Text = "") -> Response:
+    """Open the visitor's demo store, at one order's refund if they clicked on one."""
     if request.app.state.settings.provider_url:
         raise LabError(404, "This server has no demo stores.")
-    answer = _go("/desk")
-    if _demo_shop(request, desk) is None:
+    shop = _demo_shop(request, desk)
+    store_id = shop["store_id"] if shop else demo.open_store(desk.store)
+    found = [row["refund_id"] for row in desk.store.refunds(store_id)
+             if order and row["number"] == order and row["retried_as"] is None]
+    answer = _go("/desk/refunds/" + found[0] if found else "/desk")
+    if shop is None:
         proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-        answer.set_cookie(COOKIE, demo.open_store(desk.store), max_age=WEEK, httponly=True,
+        answer.set_cookie(COOKIE, store_id, max_age=WEEK, httponly=True,
                           samesite="lax", secure=proto == "https")
     return answer
 
